@@ -247,36 +247,6 @@ impl State {
             .clone()
     }
 
-    /// Store `value` at `index` of memory `signal_id`, returning
-    /// whether the word changed.  A change bumps the memory's version
-    /// counter (`vals`) and marks it dirty, so combinational readers
-    /// re-evaluate after the clock-edge commit.
-    pub(super) fn set_memory_word(
-        &mut self,
-        signal_id: SignalId,
-        index: usize,
-        value: Value,
-    ) -> bool {
-        let words = match self.memories[signal_id.index()].as_mut() {
-            Some(MemoryState { words }) => Arc::make_mut(&mut *words),
-            None => panic!("set_memory_word: not a memory"),
-        };
-        if let Some(word) = words.get_mut(index) {
-            if *word == value {
-                return false;
-            }
-            *word = value;
-        }
-        // Bump the version counter (any visible change works; the
-        // counter is only a change detector).
-        let old = self.vals[signal_id.index()].clone();
-        let bits = old.to_u64().wrapping_add(1);
-        let new = Value::from_u64(old.typ_id(), old.width(), bits);
-        self.vals[signal_id.index()] = new;
-        self.dirty.insert(signal_id);
-        true
-    }
-
     /// The number of signals currently in the propagation worklist:
     /// the settlement-size gate reads it once at `flow` entry.
     pub(super) fn dirty_len(&self) -> usize {
