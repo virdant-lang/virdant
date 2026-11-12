@@ -2168,7 +2168,7 @@ mod tests {
     /// topo order: `tx` first (its only input is the inert `r0`
     /// register, which propagates nothing, so `tx` carries no topo
     /// constraint), then the 512 register drivers in component order,
-    /// then the four undriven `virt::Virt` interface outputs.  Region 1
+    /// then the five undriven `virt::Virt` interface outputs.  Region 1
     /// is the transfer point over all 512 registers in
     /// `clock_sensitivities` (declaration) order.  Region 2 is the
     /// combinational tail: `tx` (which reads `r0`'s live value) plus
