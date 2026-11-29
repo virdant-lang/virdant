@@ -1,0 +1,4 @@
+kind = "check"
+expect = "error"
+description = "An unknown ctor name in a union type is reported with a human-readable type rendering, not the debug `{:?}` dump."
+filecheck = "src/unknown_ctor.vir"

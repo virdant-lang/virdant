@@ -1,0 +1,20 @@
+// An unknown ctor name in a union type is reported with the type
+// rendered in source-like syntax (`State`), not the internal debug
+// representation (`Usual(SymbolId(4), ...)`).
+
+pub union type State {
+    Idle
+    Read(value : Word[8])
+}
+
+pub mod UnknownCtor {
+    wire state : State
+    unused state
+    // CHECK: Unknown ctor name: Write in type State
+    state := @Write(0w8)
+}
+
+// CHECK: FAILED with
+// CHECK: 1 ERROR
+// CHECK-NOT: WARNING
+// CHECK: Check failed

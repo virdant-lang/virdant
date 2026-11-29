@@ -903,9 +903,14 @@ impl Typing {
 
         let symboltable = builder.get_symboltable();
         let Some(ctor_symbol) = symboltable.slot(*typedef_id, ctor_name) else {
+            let db = builder.db();
+            let current = node.region().package();
             self.flag_unknown(
                 node,
-                format!("Unknown ctor name: {ctor_name} in type {expected_typ:?}"),
+                format!(
+                    "Unknown ctor name: {ctor_name} in type {}",
+                    crate::types::render::render_type_in_package(db, current, expected_typ),
+                ),
             );
             return Err(());
         };
