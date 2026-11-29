@@ -3,8 +3,8 @@ pub struct type Pair {
     snd : Bit
 }
 
-pub enum type Opt {
-    None
+pub union type Opt {
+    None()
     Some(value : Word[4])
 }
 
@@ -28,7 +28,7 @@ pub mod Top {
     wire opt : Opt
     opt := match b {
         with true => @Some(a)
-        with false => #None
+        with false => @None()
     }
 
     wire either : Either
@@ -40,7 +40,7 @@ pub mod Top {
     o_fst := pair->fst
     o_opt := match opt {
         with @Some(w) => zext(w)
-        with #None => 0
+        with @None() => 0
     }
     o_either := match either {
         with @Left(w) => zext(w)

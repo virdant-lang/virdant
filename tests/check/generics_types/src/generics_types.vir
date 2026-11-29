@@ -16,8 +16,8 @@ pub union type Either[L : Type, R : Type] {
     Right(r : R)
 }
 
-pub enum type Option[T : Type] {
-    None
+pub union type Option[T : Type] {
+    None()
     Some(value : T)
 }
 
@@ -41,16 +41,16 @@ pub mod Top {
         snd=b,
     })
 
-    // A generic enum instantiated at two different arguments in one module.
+    // A generic union instantiated at two different arguments in one module.
     wire opt_word : Option[Word[4]]
     opt_word := match b {
         with true => @Some(a)
-        with false => #None
+        with false => @None()
     }
 
     wire opt_bit : Option[Bit]
     opt_bit := match b {
-        with true => #None
+        with true => @None()
         with false => @Some(false)
     }
 
@@ -73,11 +73,11 @@ pub mod Top {
     }
     o_opt_word := match opt_word {
         with @Some(w) => zext(w)
-        with #None => 0
+        with @None() => 0
     }
     o_opt_bit  := match opt_bit {
         with @Some(x) => x
-        with #None => false
+        with @None() => false
     }
     o_either   := match either {
         with @Left(w) => zext(w)

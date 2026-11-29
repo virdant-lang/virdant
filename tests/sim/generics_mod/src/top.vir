@@ -37,10 +37,10 @@ mod Reg[T : Type] {
     q := slot
 }
 
-// A generic enum flowing through a generic mod: the payload of
+// A generic union flowing through a generic mod: the payload of
 // `Some` carries the argument's width.
-enum type Opt[T : Type] {
-    None
+union type Opt[T : Type] {
+    None()
     Some(value : T)
 }
 
@@ -80,7 +80,7 @@ pub mod Top {
     out8 := s.busif.rsp
     out4 := match t4.o {
         with @Some(v) => v
-        with #None => 0
+        with @None() => 0
     }
     unused r4.q
 }

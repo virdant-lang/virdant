@@ -564,9 +564,10 @@ fn subtree_only_latched_drivers(node: &AstNode<'_>) -> bool {
 
 enum Category {
     Union { slots: Vec<(SymbolId, String)> },
-    /// Enum slots, with the parameter names of payload enumerants:
-    /// `(symbol, name, param_names)`.  A non-empty `param_names` marks
-    /// a payload enumerant, matched with `@Name(params)`.
+    /// Enum slots: `(symbol, name, param_names)`.  A non-empty
+    /// `param_names` can only occur on a program that already failed
+    /// check_enum_payload_enumerants (enums never declare payload
+    /// enumerants); such slots report in ctor form.
     Enum { slots: Vec<(SymbolId, String, Vec<String>)> },
     Bit,
     WordExhaustible { width: Width },
@@ -635,21 +636,16 @@ fn compute_missing(
             (missing, exhausted)
         }
         Category::Enum { slots } => {
-            // A nullary enumerant may be matched either as `#Name` or
-            // `@Name()`.  In an enum which also carries payload
-            // enumerants (like builtin `Valid[T]`), the ctor form
-            // `@Name()` is the canonical spelling; in a plain enum,
-            // `#Name` is.
-            let has_payload = slots.iter().any(|(_, _, params)| !params.is_empty());
+            // A nullary enumerant is matched and reported as `#Name`.
+            // Enums never carry payload enumerants; a slot with a
+            // non-empty parameter list can only appear in a program
+            // that already failed check_enum_payload_enumerants, and
+            // such slots are then reported in ctor form.
             let missing: Vec<BString> = slots.iter()
                 .filter(|(id, _, _)| !covered_syms.contains_key(id))
                 .map(|(_, name, params)| {
                     if params.is_empty() {
-                        if has_payload {
-                            format!("@{name}()").into()
-                        } else {
-                            format!("#{name}").into()
-                        }
+                        format!("#{name}").into()
                     } else {
                         format!("@{}({})", name, params.join(", ")).into()
                     }

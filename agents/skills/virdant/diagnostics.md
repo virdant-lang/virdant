@@ -199,10 +199,7 @@ module's incoming clock ports. See ./driver-blocks.md and ./memory.md.
 
 * Non-exhaustive matches — cover every case or end with `else`:
   * `Non-exhaustive match on Bit: not covered: false`
-  * `not covered: #Blue` (plain enum — one enumerant omitted; a
-    union-like enum — one with payload enumerants, like builtin
-    `Valid[T]` — spells nullary enumerants in ctor form:
-    `not covered: @Invalid()`)
+  * `not covered: #Blue` (enum — one enumerant omitted)
   * `not covered: @Bar` (union — one constructor omitted)
   * `Non-exhaustive match` (Word subject — add `else` or cover all values)
 * `Overlapping match arm: X` — a later arm covers an already-covered case:
@@ -222,6 +219,10 @@ module's incoming clock ports. See ./driver-blocks.md and ./memory.md.
   * Unknown constructor name in a pattern:
     `Unresolved constructor Nope`.
 * Payload-bearing constructors match with `@Some(x)`, never `#Some`.
+* `Enumerant X of enum type Y carries parameters` — an enum type
+  declared an enumerant with parameters (`Name(param : T)` or
+  `Name(param : T) = value`). Enum types cannot have payload
+  enumerants; declare a union type for payload-carrying variants.
 * A ctor pattern needs exactly one sub-pattern per payload parameter,
   too few or too many:
   `Pattern @Bar has wrong number of arguments: expected 1, but found 0`.

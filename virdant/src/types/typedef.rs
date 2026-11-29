@@ -397,8 +397,10 @@ fn eval_enumdef(builder: &mut Builder, item_symbol: &Symbol) -> (Option<Width>, 
         let enumerant_name = parsing.string(enumerant.name);
         let Some(enumerant_symbol) = symboltable.slot(item_symbol.id(), enumerant_name) else { continue; };
         let enumerant_id = enumerant_symbol.id();
-        // The value expression, if any, is the first expression child
-        // (after the Annotations wrapper and any ctor Param children).
+        // The value expression, if any, is the first expression child.
+        // (Enumerants never carry parameters in valid source: `Param`
+        // children are rejected by check_enum_payload_enumerants, so
+        // this code only sees error-annotated input through them.)
         let value = enumerant_node.children().into_iter().find(|child| child.is_expr()).map(|expr_node| {
             let (value, expr_width) = eval_const_expr(&expr_node);
             if width.is_none() {

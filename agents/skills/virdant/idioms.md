@@ -119,7 +119,7 @@ mod Light {
 
 ## Handshake: `Valid[T]` payloads over `Pipe[T]`
 
-* Use the builtin `Valid[T]` enum: `@Valid(d)` to offer data, `@Invalid()` when idle.
+* Use the builtin `Valid[T]` union: `@Valid(d)` to offer data, `@Invalid()` when idle.
 * Use the builtin `Pipe[T]` socket: the producer (forward side) drives `data`,
   the consumer (reverse side) drives `ready`.
 * Connect a forward socket to a reverse socket with `:=:` (see `./sockets.md`).

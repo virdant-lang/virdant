@@ -167,7 +167,8 @@ opcode := cast(opcode_bits)   // Word[4] -> Opcode
 
 `trycast(v)` is the checked variant: it converts a `Word[n]` into a
 `Valid[E]` (for an enum type `E` as wide as the word), `@Valid(e)`
-when the bits decode cleanly, `@Invalid()` otherwise.
+when the bits decode cleanly, `@Invalid()` otherwise.  (`Valid` is
+the builtin union type; `E` itself must be an enum type.)
 
 See ./types-and-patterns.md for more details.
 

@@ -1,0 +1,28 @@
+// Enum types map named values to bit patterns: their enumerants carry
+// no payload parameters.  Each grammatical payload-enumerant form is
+// reported once, pointing at the offending enumerant.
+
+pub struct type Request {
+    addr : Word[16]
+}
+
+pub struct type Response {
+    data : Word[16]
+}
+
+// CHECK: Enumerant Req of enum type MemReq carries parameters
+pub enum type MemReq {
+    Req(req : Request)
+    Rsp(rsp : Response)
+}
+
+// A payload enumerant with an explicit value is also rejected.
+// CHECK: Enumerant Tagged of enum type Tagged carries parameters
+pub enum type Tagged {
+    Tagged(req : Request) = 0w4
+}
+
+// CHECK: FAILED with
+// CHECK: 3 ERROR
+// CHECK-NOT: WARNING
+// CHECK: Check failed

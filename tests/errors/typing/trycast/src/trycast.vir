@@ -20,7 +20,7 @@ pub struct type Color {
 // bare enum type (that is what `cast()` is for).
 pub mod NotAValidType {
     outgoing out : Phase {
-        // CHECK: trycast must return the builtin Valid[..] enum type
+        // CHECK: trycast must return the builtin Valid[..] type
         it := trycast(0w3)
     }
 }

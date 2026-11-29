@@ -369,7 +369,8 @@ impl Typing {
     /// `trycast` converts a `Word[n]` into a `Valid[E]` for an enum
     /// type `E` whose full bit-width is `n`: `@Valid(e)` when the
     /// word's bit pattern decodes cleanly as an inhabitant of `E`,
-    /// `@Invalid()` otherwise.  The enum type is taken from the
+    /// `@Invalid()` otherwise.  (`Valid` is the builtin union type;
+    /// `E` must be an enum type.)  The enum type is taken from the
     /// expected type, so `trycast` is only usable where `Valid[E]` is
     /// already known (e.g. driven by a typed component).
     fn check_trycast<'p>(
@@ -380,12 +381,12 @@ impl Typing {
         subject_typ: &Type,
         expected_typ: &Type,
     ) -> Result<(), ()> {
-        // The expected type must be the builtin `Valid[E]` enum,
+        // The expected type must be the builtin `Valid[E]` union,
         // instantiated at exactly one type argument.
         let Type::Usual(valid_sym, valid_args) = expected_typ else {
             self.flag_unknown(
                 node,
-                "trycast must return the builtin Valid[..] enum type",
+                "trycast must return the builtin Valid[..] type",
             );
             return Err(());
         };
@@ -395,12 +396,12 @@ impl Typing {
         let Some(valid_symbol) =
             symboltable.resolve_item_in_package(BStr::new(b"Valid"), builtin_package)
         else {
-            unreachable!("builtin `Valid` enum definition is missing");
+            unreachable!("builtin `Valid` union definition is missing");
         };
         if *valid_sym != valid_symbol.id() || valid_args.len() != 1 {
             self.flag_unknown(
                 node,
-                "trycast must return the builtin Valid[..] enum type",
+                "trycast must return the builtin Valid[..] type",
             );
             return Err(());
         }

@@ -17,7 +17,7 @@ pub union type PubUnion {
     // CHECK: `Priv` is not pub: the public surface of `pub_leak_surfaces::PubUnion` must be transitively pub
 }
 
-pub enum type PubEnum {
+pub union type PubEnum {
     Item(p : Priv)
     // CHECK: `Priv` is not pub: the public surface of `pub_leak_surfaces::PubEnum` must be transitively pub
 }

@@ -201,6 +201,8 @@ pub enum DiagnosticPayload {
     DuplicateEnumValue(DuplicateEnumValue),
     /// An enum type specifies values for some but not all enumerants.
     EnumPartiallySpecified(EnumPartiallySpecified),
+    /// An enumerant of an enum type carries parameters (payload enumerants).
+    EnumPayloadEnumerant(EnumPayloadEnumerant),
     /// A single-bit index `a[i]` where `i >= width` of the subject `Word[n]`.
     IndexOutOfBounds(IndexOutOfBounds),
     /// A bit range `a[hi..lo]` where the bounds exceed the width of the subject.
@@ -778,6 +780,12 @@ pub struct DuplicateEnumValue {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EnumPartiallySpecified {
     pub enum_name: BString,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EnumPayloadEnumerant {
+    pub enum_name: BString,
+    pub enumerant_name: BString,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1372,6 +1380,12 @@ impl Diagnostic {
                     d.enum_name,
                 ).into()
             }
+            DiagnosticPayload::EnumPayloadEnumerant(d) => {
+                format!(
+                    "Enumerant {} of enum type {} carries parameters. Enum types cannot have payload enumerants; declare a union type with constructor variants instead.",
+                    d.enumerant_name, d.enum_name,
+                ).into()
+            }
             DiagnosticPayload::InvalidWordIndexWidth(d) => {
                 format!(
                     "Invalid word index width: Word[{}] indexed by Word[{}] requires {} == 2^{}",
@@ -1725,6 +1739,7 @@ impl Diagnostic {
             DiagnosticPayload::MatchMultipleElse => "MatchMultipleElse",
             DiagnosticPayload::MatchElseNotLast => "MatchElseNotLast",
             DiagnosticPayload::EnumUnknownWidth => "EnumUnknownWidth",
+            DiagnosticPayload::EnumPayloadEnumerant(_) => "EnumPayloadEnumerant",
             DiagnosticPayload::EmptyDriverBlock => "EmptyDriverBlock",
             DiagnosticPayload::ArmBlockNeedsArrow => "ArmBlockNeedsArrow",
             DiagnosticPayload::ArmNeedsBlock => "ArmNeedsBlock",
@@ -1825,7 +1840,7 @@ from_diagnostic! {
     DriverForSink, UnresolvedComponent, NotIt, IrrelevantDriverBlock, UnresolvedCtor, UnusedSource, ReadFromSink,
     UnfilledHole, ModuleCycle, UnresolvedMethod, WrongType, Unknown, DoesntFit, NotWordType,
     CantTruncate, Todo, MatchNotExhaustive, MatchOverlappingArm, InvalidDocstring,
-    DuplicateEnumValue, EnumPartiallySpecified, IndexOutOfBounds, IndexRangeOutOfBounds, InvalidIndexRange,
+    DuplicateEnumValue, EnumPartiallySpecified, EnumPayloadEnumerant, IndexOutOfBounds, IndexRangeOutOfBounds, InvalidIndexRange,
     InvalidWordIndexWidth, IndexNotWordType, RedundantUnused, RedundantDriver, UnusedButUsed,
     UnusedOnSink, UnusedOnOutgoingWire,
     CombinationalLoop, DependsonCycle, DependsonBadCarrier, DependsonBadEntry,

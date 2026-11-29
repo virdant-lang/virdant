@@ -13,7 +13,7 @@ pub builtin type Reset {}
 //> `Valid[T]` represents a value which can either be:
 //> * `@Invalid(), or
 //> * `@Valid(t)` for `t` of type `T`
-pub builtin enum type Valid[T : Type] {
+pub builtin union type Valid[T : Type] {
     Invalid
     Valid(value : T)
 }

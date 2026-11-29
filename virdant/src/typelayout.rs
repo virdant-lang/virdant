@@ -746,7 +746,7 @@ mod tests {
         let valid_sym = symboltable
             .typedefs()
             .into_iter()
-            .find(|sym| sym.kind() == SymbolKind::EnumDef && sym.name().as_bstr() == "Valid")
+            .find(|sym| sym.kind() == SymbolKind::UnionDef && sym.name().as_bstr() == "Valid")
             .unwrap()
             .id();
         let valid = Type::Usual(valid_sym, vec![Type::Word(8)]);

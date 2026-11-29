@@ -679,6 +679,10 @@ impl<'p> AstNode<'p> {
         )
     }
 
+    pub fn is_param(&self) -> bool {
+        matches!(self.payload(), AstNodePayload::Param(_))
+    }
+
     /// Whether this `If`/`Match` node is used as an *expression*
     /// (the RHS of a driver, an operand, a guard, a `match` subject, an
     /// arm body of an enclosing expression-position `if`/`match)`

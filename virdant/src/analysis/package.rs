@@ -314,10 +314,13 @@ impl PackageAnalysis {
             }
             for child_node in node.children() {
                 if let AstNodePayload::Enumerant(_) = child_node.payload() {
+                    // Enumerants never carry parameters in valid source:
+                    // `Param` children are rejected by
+                    // check_enum_payload_enumerants, so this code only
+                    // sees error-annotated input through them.
                     // Enumerants without an explicit value have no expr
                     // child; the value expression, if any, is the first
-                    // expression child (after the Annotations wrapper and
-                    // any ctor Param children).
+                    // expression child.
                     if let Some(expr_node) =
                         child_node.children().into_iter().find(|c| c.is_expr())
                     {

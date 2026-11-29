@@ -135,10 +135,7 @@ Matches must be exhaustive when used as exprssion or when including a `:=` drive
 Required coverage depends on the
 scrutinee's type:
 
-* **Enum**: every enumerant must appear in some arm. Payload enumerants
-  (enumerants with parameters, like `Some(value : T)` or builtin
-  `Valid[T]`) must be covered with the constructor pattern
-  `@Some(v)`, not `#Some`.
+* **Enum**: every enumerant must appear in some arm, spelled `#Name`.
 * **Union**: every variant must appear in some arm (`@Foo()`, `@Bar(x)`).
 * **`Bit`**: both `true` and `false` must be covered.
 * **`Word[n]`**: every value of the width must be covered — usually

@@ -3,8 +3,8 @@ pub struct type Pair[A : Type, B : Type] {
     snd : B
 }
 
-pub enum type Opt[T : Type] {
-    None
+pub union type Opt[T : Type] {
+    None()
     Some(value : T)
 }
 
@@ -28,7 +28,7 @@ pub mod Top {
     wire opt : Opt[Word[4]]
     opt := match b {
         with true => @Some(a)
-        with false => #None
+        with false => @None()
     }
 
     wire either : Either[Word[4], Bit]
@@ -40,7 +40,7 @@ pub mod Top {
     o_fst := pair->fst
     o_opt := match opt {
         with @Some(w) => zext(w)
-        with #None => 0
+        with @None() => 0
     }
     o_either := match either {
         with @Left(w) => zext(w)

@@ -1,0 +1,4 @@
+kind = "check"
+expect = "error"
+description = "Enum types cannot declare payload enumerants (enumerants with parameters); payload-carrying variants belong to union types."
+filecheck = "src/enum_payload_enumerant.vir"

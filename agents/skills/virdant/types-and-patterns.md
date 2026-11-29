@@ -87,47 +87,16 @@ enum type Opcode {
   even when written in different bases: `A = 15w4` and `B = 0x0F`
   report `Duplicate enum value: enumerants of Code share value 15`.
 
-## Payload enumerants
+### Enumerants carry no parameters
 
-An enumerant may carry parameters, like a union variant:
-
-```virdant
-enum type Opt[T : Type] {
-    None
-    Some(value : T)
-}
-```
-
-* An enumerant WITH parameters is constructed with `@`, exactly like
-  a union variant: `o := @Some(14w4)`.
-* An enumerant WITHOUT parameters is constructed with `#`, and may
-  also be written with an empty argument list: `#None` or `@None()`.
-* In an enum which also carries payload enumerants (a union-like
-  enum, like builtin `Valid[T]` with `@Invalid()` / `@Valid(t)`),
-  spell nullary enumerants in the ctor form `@None()` — that is what
-  the compiler uses when reporting and autofilling missing cases. In
-  a plain enum (no payload enumerants anywhere), use `#Name`.
-* Using `#Name` on a parameter-carrying enumerant is an error:
-  `o := #Some` reports `Ctor Some requires arguments: use @Some(...)`.
-* Match parameter-carrying enumerants with `with @Name(pattern)`,
-  which binds the parameters positionally. Use `?` to discard a
-  payload value:
-
-```virdant
-wire inner : Word[4]
-inner := match opt {
-    with @Some(v) => v
-    with @None()  => 0
-}
-```
-
-* An exhaustive match must cover every enumerant, with or without
-  parameters; payload enumerants must be covered with their
-  constructor pattern (`@Some(v)`, not `#Some`).
-* In hardware, an enum whose enumerants carry no parameters is a tag
-  of the enum's width. When some enumerants carry parameters, the
-  representation is a tag followed by the widest payload, like a
-  union.
+An enum type's enumerants may not carry payload parameters.
+`enum type Opt { Some(value : T) }` is an error
+(`Enumerant Some of enum type Opt carries parameters`): a variant
+with a payload is a union constructor, so declare a `union type`
+instead (see below).  Nullary enumerants are constructed and matched
+with `#Name`.  A declaration written with an empty parameter list
+(`None()`) is accepted and means the same as the plain `None`;
+construct it with `#None` regardless.
 
 ## `cast()` for enum conversion
 
@@ -311,11 +280,10 @@ got_it := match v1 {
 }
 ```
 
-* `Valid[T]` is one-hot encoded like every enum: its total hardware
-  width is `width(T) + 2` --- a 2-bit tag distinguishing `@Valid`
-  from `@Invalid`, above the payload.
-* `#Invalid` also matches; `@Invalid()` is the empty constructor
-  pattern for it.
+* `Valid[T]` is a builtin union type: its total hardware
+  width is `width(T) + 2` --- a 2-bit one-hot tag distinguishing
+  `@Valid` from `@Invalid`, above the payload.
+* `@Invalid()` is the constructor spelling of the nullary variant.
 
 ## Dynamic indexing (`dyn`)
 

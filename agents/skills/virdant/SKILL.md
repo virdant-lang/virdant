@@ -107,8 +107,9 @@ If `vir check` fails, find the message in `./diagnostics.md` for cause and fix.
   the five arm forms, guards, exhaustiveness.
 * `./let-bindings.md` — `let` in statements and expressions, binding lists,
   terminator style, shadowing.
-* `./types-and-patterns.md` — structs, unions, enums (one-hot default,
-  payload enumerants), `Valid[T]`, patterns, `dyn`, ascription.
+* `./types-and-patterns.md` — structs, unions, enums (one-hot default;
+  enum enumerants never carry payloads), `Valid[T]`, patterns, `dyn`,
+  ascription.
 * `./literals-and-builtins.md` — number literals and bases, `word()`,
   `zext`/`sext`, `+.`/`-.`, `all`/`trunc`, `?` holes, casts, `tap`.
 * `./modules.md` — mod definitions, instantiation, it-blocks, `pub`

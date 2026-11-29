@@ -455,19 +455,19 @@ impl Expr {
         let elem_typ = &valid_args[0];
         let elem_typ_id = layouts.type_id(elem_typ);
         if layouts.decode_ctor(elem_typ_id, &subject_val.bitpat()).is_some() {
-            // @Valid(e): the `Valid` enumerant's tag above the subject
+            // @Valid(e): the `Valid` ctor's tag above the subject
             // bits, re-tagged as `E`.
             let (valid_ctor, _) = layouts
                 .ctor_slot_by_name(self.typ_id(), "Valid")
-                .expect("builtin Valid enum has a `Valid` enumerant");
+                .expect("builtin Valid union has a `Valid` ctor");
             let bits = layouts
                 .encode_ctor(self.typ_id(), valid_ctor, &[subject_val.bitpat()])
-                .expect("`Valid` enumerant encodes into its own type");
+                .expect("`Valid` ctor encodes into its own type");
             Value::new(self.typ_id(), bits)
         } else {
             let (invalid_ctor, _) = layouts
                 .ctor_slot_by_name(self.typ_id(), "Invalid")
-                .expect("builtin Valid enum has an `Invalid` enumerant");
+                .expect("builtin Valid union has an `Invalid` ctor");
             let bits = layouts
                 .encode_ctor(self.typ_id(), invalid_ctor, &[])
                 .expect("`Invalid` enumerant encodes into its own type");

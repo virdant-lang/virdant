@@ -23,6 +23,7 @@ use crate::common::WordValue;
 use crate::db::Builder;
 use crate::diagnostics::{self, Diagnostic, DiagnosticPayload};
 use crate::diagnostics::EnumPartiallySpecified;
+use crate::diagnostics::EnumPayloadEnumerant;
 use crate::package::PackageId;
 use crate::syntax::ast::item_children;
 use crate::syntax::payload::AstNodePayload;
@@ -543,6 +544,10 @@ pub(crate) fn check(builder: &mut Builder) -> Arc<Vec<Diagnostic>> {
     // Check that enum types do not mix enumerants with and without explicit values.
     check_enum_partially_specified(builder, &mut diagnostics);
 
+    // Check that enum types do not declare payload enumerants
+    // (enumerants with parameters); those belong to union types.
+    check_enum_payload_enumerants(builder, &mut diagnostics);
+
     // Check that enum types have an inferrable width from the first enumerant.
     check_enum_unknown_width(builder, &mut diagnostics);
 
@@ -916,6 +921,40 @@ fn check_duplicate_enum_values(builder: &mut Builder, diagnostics: &mut Vec<Diag
     }
 }
 
+/// Check that no enumerant of an enum type carries parameters.  Enum
+/// types map named values to bit patterns; variants with payloads are
+/// declared with `union type` instead.  A payload enumerant is an
+/// `Enumerant` node with `Param` children, so this catches both
+/// grammatical forms: `Name(param : T)` and `Name(param : T) = value`.
+/// (`Name()` with an empty parameter list leaves no trace in the AST,
+/// parses the same as a plain `Name`, and is accepted.)
+fn check_enum_payload_enumerants(builder: &mut Builder, diagnostics: &mut Vec<Diagnostic>) {
+    let symboltable = builder.get_symboltable();
+    for item in symboltable.items() {
+        if item.kind != SymbolKind::EnumDef {
+            continue;
+        }
+        let parsing = builder.get_parsing(item.package());
+        let enumdef_node = parsing.ast_node(item.location().ast_node_id());
+        for enumerant_node in enumdef_node.children() {
+            let AstNodePayload::Enumerant(enumerant) = enumerant_node.payload() else { continue; };
+            let has_params = enumerant_node
+                .children()
+                .into_iter()
+                .any(|child| child.is_param());
+            if has_params {
+                diagnostics.push(Diagnostic::new(
+                    enumerant_node.region(),
+                    DiagnosticPayload::EnumPayloadEnumerant(EnumPayloadEnumerant {
+                        enum_name: item.name().to_owned(),
+                        enumerant_name: parsing.string(enumerant.name).to_owned(),
+                    }),
+                ));
+            }
+        }
+    }
+}
+
 /// Check that enum types do not mix enumerants with explicit values and
 /// enumerants without. When no enumerant specifies a value, the enum type
 /// is one-hot encoded by default; mixing the two styles is ambiguous and
@@ -932,8 +971,10 @@ fn check_enum_partially_specified(builder: &mut Builder, diagnostics: &mut Vec<D
         let mut any_missing = false;
         for enumerant_node in enumdef_node.children() {
             let AstNodePayload::Enumerant(_) = enumerant_node.payload() else { continue; };
-            // The value expression, if any, is the first expression child
-            // (after the Annotations wrapper and any ctor Param children).
+            // The value expression, if any, is the first expression
+            // child.  (Enumerants never carry parameters in valid
+            // source: `Param` children are rejected by
+            // check_enum_payload_enumerants.)
             if enumerant_node.children().into_iter().any(|child| child.is_expr()) {
                 any_specified = true;
             } else {
