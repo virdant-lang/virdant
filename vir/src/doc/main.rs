@@ -38,9 +38,7 @@ fn main() {
 }
 
 fn doc(location: &ProjectLocation, open: bool) {
-    let cwd = location.resolve_cwd();
-
-    common::project_manifest_or_exit(&cwd);
+    let cwd = location.resolve_project_dir();
 
     let source_dir = cwd.join("src");
     if !source_dir.is_dir() {

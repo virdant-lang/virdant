@@ -149,7 +149,7 @@ fn build(args: &Args) {
         let builddir = std::env::current_dir().unwrap().join("build");
         (db, builddir)
     } else {
-        let cwd = resolve_cwd(args);
+        let cwd = args.location.resolve_project_dir();
 
         let manifest = common::project_manifest_or_exit(&cwd);
         let _ = read_project_name_from(&manifest);
@@ -193,8 +193,14 @@ fn build(args: &Args) {
 /// Verilog-only designs still build.
 fn emit_manifest(args: &Args, db: &Db, builddir: &Path) {
     // Resolve the top module named by [prog] top, exactly as
-    // `vir bitstream` does.
+    // `vir bitstream` does.  Walk up to the project manifest (as the
+    // other commands do), skipping the manifest when none is found —
+    // the `-F` flow has no manifest at all.
     let cwd = resolve_cwd(args);
+    let Some(cwd) = common::discover_project_dir(&cwd) else {
+        println!("No [prog] top: skipped virmanifest.json");
+        return;
+    };
     let Some(top_name) = read_prog_key(&cwd, "top") else {
         println!("No [prog] top: skipped virmanifest.json");
         return;
@@ -403,7 +409,7 @@ struct BitstreamPlan {
 }
 
 fn plan_bitstream(args: &Args) -> BitstreamPlan {
-    let cwd = resolve_cwd(args);
+    let cwd = args.location.resolve_project_dir();
     let manifest = common::project_manifest_or_exit(&cwd);
 
     let project = read_project_name_from(&manifest).unwrap_or_else(|| {

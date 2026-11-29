@@ -179,8 +179,26 @@ impl ProjectLocation {
 
 #[cfg(feature = "compiler")]
 impl ProjectLocation {
+    /// Resolve the project directory for commands that need a
+    /// `virdant.toml`: the nearest ancestor of the resolved working
+    /// directory (including itself) holding a manifest.  Walking up
+    /// lets tools run from project subdirectories (eg, from `src/`).
+    pub fn resolve_project_dir(&self) -> PathBuf {
+        let cwd = self.resolve_cwd();
+        match discover_project_dir(&cwd) {
+            Some(projectdir) => projectdir,
+            None => {
+                eprintln!(
+                    "No virdant.toml found in {} or any parent directory",
+                    cwd.display(),
+                );
+                std::process::exit(1);
+            }
+        }
+    }
+
     /// Build the analysis `Db` for the project: `-F` file(s), else
-    /// `src/` under the resolved working directory.
+    /// `src/` under the resolved project directory.
     pub fn project_db(&self) -> Db {
         if let Some(virfile) = &self.virfile {
             let paths: Vec<std::path::PathBuf> = virfile
@@ -201,9 +219,7 @@ impl ProjectLocation {
             return db;
         }
 
-        let cwd = self.resolve_cwd();
-
-        project_manifest_or_exit(&cwd);
+        let cwd = self.resolve_project_dir();
 
         let src_dir = cwd.join("src");
         if !src_dir.is_dir() {

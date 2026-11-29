@@ -49,7 +49,7 @@ fn main() {
 }
 
 fn run_icarus(location: &ProjectLocation, vcd: Option<&str>) {
-    let cwd = location.resolve_cwd();
+    let cwd = location.resolve_project_dir();
 
     let manifest = common::project_manifest_or_exit(&cwd);
     let project = common::read_project_name_from(&manifest).unwrap_or_else(|| {

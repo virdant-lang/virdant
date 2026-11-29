@@ -85,7 +85,7 @@ fn main() {
 }
 
 fn run(location: &ProjectLocation, trace: &Option<String>, fps_no_cap: bool, fps: bool, flash: &Option<PathBuf>, cycles: &Option<u64>, baud: &Option<u64>, memory_args: &[String], verbose: bool) {
-    let cwd = location.resolve_cwd();
+    let cwd = location.resolve_project_dir();
     let manifest = project_manifest_or_exit(&cwd);
     let Some(top_name) = read_prog_key_from(&manifest, "top") else {
         eprintln!("virdant.toml is missing [prog] top");

@@ -140,11 +140,14 @@ pub fn run(
     let cwd = location.resolve_cwd();
     let db = location.project_db();
 
-    // Resolve the top module: explicit `--top` first, else `[prog] top`.
+    // Resolve the top module: explicit `--top` first, else `[prog] top`
+    // from the project manifest (found by walking up from the working
+    // directory, matching how the `Db` itself was built).
+    let projectdir = vir_common::discover_project_dir(&cwd).unwrap_or(cwd);
     let allow_non_pub = top_arg.is_some();
     let top_name = match top_arg {
         Some(name) => name,
-        None => match common::read_prog_key(&cwd, "top") {
+        None => match common::read_prog_key(&projectdir, "top") {
             Some(name) => name,
             None => {
                 eprintln!("error: no top module: pass --top or set [prog] top in virdant.toml");
