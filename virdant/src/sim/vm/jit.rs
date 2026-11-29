@@ -663,7 +663,13 @@ fn compile_phase(
                         terminated = true;
                         break;
                     }
-                    Ins::Load { dst: Dst::Wide(_), .. }
+                    // Memory-word loads read the `Arc<Vec<Value>>`
+                    // word arrays, which direct state addressing cannot
+                    // reach; `eligible` keeps them on the interpreter
+                    // replay, so the translator never sees one.
+                    Ins::LoadWord { .. }
+                    | Ins::LoadWordDyn { .. }
+                    | Ins::Load { dst: Dst::Wide(_), .. }
                     | Ins::Zero { dst: Dst::Wide(_), .. }
                     | Ins::WideConst { .. }
                     | Ins::TestTagWide { .. }
@@ -722,6 +728,11 @@ fn eligible(body: &[Ins]) -> bool {
         // semantics (one bit wider than the operands) are not worth
         // the Cranelift lowering when a phase can simply fall back.
         Ins::Bin { op: BinOp::AddCarry | BinOp::SubBorrow, .. } => false,
+        // Memory-word loads read the `Arc<Vec<Value>>` word arrays,
+        // which direct state addressing cannot reach: the interpreter
+        // replay implements them.
+        Ins::LoadWord { .. }
+        | Ins::LoadWordDyn { .. } => false,
         Ins::WideConst { .. }
         | Ins::TestTagWide { .. }
         | Ins::BinWide { .. }

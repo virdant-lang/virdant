@@ -223,7 +223,13 @@ fn main() {
     };
     let top_name = top_symbol.fqn.to_str_lossy().to_string();
 
-    let mut sim = Sim::with_engine(&db, top_symbol.id, InitStrategy::Seeded(args.seed), args.engine);
+    let mut sim = Sim::with_engine(
+        &db,
+        top_symbol.id,
+        InitStrategy::Seeded(args.seed),
+        args.engine,
+        &Default::default(),
+    );
 
     // Designs with no clock on the top (purely combinational test
     // designs) have no edges to run: emit the settled cycle-0 snapshot
