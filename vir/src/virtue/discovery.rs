@@ -72,6 +72,10 @@ pub struct CheckCfg {
     pub warnings_ok: bool,
     /// File holding CHECK directives, relative to the test directory.
     pub filecheck: Option<PathBuf>,
+    /// Run the command from this subdirectory of the test directory
+    /// (`cwd = "src"`), instead of the test directory itself.  Used by
+    /// tests exercising project discovery from a subdirectory.
+    pub cwd: Option<PathBuf>,
 }
 
 #[derive(Debug, Clone)]
@@ -170,6 +174,7 @@ pub(crate) fn test_stub(name: &str, description: &str) -> Test {
             expect: Expect::OkNoWarnings,
             warnings_ok: false,
             filecheck: None,
+            cwd: None,
         },
         sim_cfg: SimCfg {
             simulator: Simulator::Icarus,
@@ -203,6 +208,7 @@ struct TestToml {
     #[serde(default)]
     warnings_ok: bool,
     filecheck: Option<PathBuf>,
+    cwd: Option<PathBuf>,
     // kind = "sim"
     simulator: Option<String>,
     flags: Option<Vec<String>>,
@@ -305,6 +311,7 @@ pub fn parse_test_toml(dir: &Path, text: &str) -> Result<Test, String> {
         },
         warnings_ok: raw.warnings_ok,
         filecheck: raw.filecheck.clone(),
+        cwd: raw.cwd.clone(),
     };
 
     let sim_cfg = SimCfg {

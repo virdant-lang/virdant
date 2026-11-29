@@ -220,7 +220,10 @@ fn expand_glob(cwd: &Path, pattern: &str) -> Vec<String> {
 // --- kind = "check" ------------------------------------------------------------
 
 fn run_check(env: &Env, test: &Test) -> Outcome {
-    let dir = env.test_dir(test);
+    let dir = match &test.check_cfg.cwd {
+        Some(cwd) => env.test_dir(test).join(cwd),
+        None => env.test_dir(test),
+    };
     let argv = vec![env.vir.to_string_lossy().to_string(), test.check_cfg.command.clone()];
     let step = run_command(&argv, &dir, Some(&env.root.join("target/release")));
     let steps = vec![step];

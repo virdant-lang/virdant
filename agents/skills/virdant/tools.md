@@ -272,7 +272,10 @@ exactly one Clock; writing `on clock` there is a WARNING.
 
 ## `virdant.toml`
 
-- Lowercase manifest name at the project root. Minimal form:
+- Lowercase manifest name at the project root. Commands that need it
+  (`vir check`, `build`, `run`, `doc`, ...) walk up from the working
+  directory to the nearest ancestor holding one, so they work from any
+  subdirectory of the project (eg, `src/`). Minimal form:
 
 ```toml
 [project]
