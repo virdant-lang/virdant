@@ -1,0 +1,2 @@
+kind = "sim"
+description = "Regression test for nested constructor patterns (`@Valid(@Read(r))`) in the Verilog backend: both ctor tags must be encoded in the generated casez and the inner pattern variable must bind to the correct subject slice."

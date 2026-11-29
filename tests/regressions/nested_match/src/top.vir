@@ -1,0 +1,51 @@
+// Regression test for nested constructor patterns in the Verilog
+// backend: a pattern like `@Valid(@Read(r))` must encode *both* ctor
+// tags into the generated `casez` pattern (not just the outer one)
+// and must bind the inner pattern variable `r` to the correct slice
+// of the subject.  Before the fix, the inner tag was emitted as
+// don't-care (so a Read arm also matched Write requests) and `r`
+// was emitted as an undeclared wire.
+
+pub struct type ReadReq {
+    addr : Word[8]
+}
+
+pub struct type WriteReq {
+    addr : Word[8]
+    data : Word[8]
+}
+
+pub union type Op {
+    Read(req : ReadReq)
+    Write(req : WriteReq)
+}
+
+pub mod Top {
+    incoming clock : Clock
+    incoming reset : Reset
+    incoming req : Valid[Op]
+
+    outgoing result : Word[8]
+
+    reg last_result : Word[8] {
+        initial it <= 0w8
+        if {
+            when reset {
+                it <= 0w8
+            }
+            else match req {
+                with @Invalid() {
+                    it <= 0w8
+                }
+                with @Valid(@Read(r)) {
+                    it <= r->addr + 1w8
+                }
+                with @Valid(@Write(w)) {
+                    it <= w->data
+                }
+            }
+        }
+    }
+
+    result := last_result
+}

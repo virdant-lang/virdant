@@ -747,6 +747,9 @@ impl Normalizer {
                 for s in if_stmt.stmts.iter_mut() {
                     self.normalize_stmt(s);
                 }
+                for s in if_stmt.else_stmts.iter_mut() {
+                    self.normalize_stmt(s);
+                }
             }
             Stmt::Fatal | Stmt::Finish => {}
         }

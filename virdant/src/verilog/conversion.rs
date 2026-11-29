@@ -1475,7 +1475,11 @@ impl<'d> Converter<'d> {
     /// enumerant) pattern, registering bound-variable bit-slices into
     /// `scheduler.subst`.
     ///
-    /// Layout (LSB→MSB): tag | argN | ... | arg0 | padding.
+    /// Layout (LSB→MSB): tag | argN | ... | arg0 | padding.  Nested
+    /// ctor / enumerant patterns are encoded recursively: each nested
+    /// tag contributes exact bits at its position within the subject,
+    /// and every bound variable (at any nesting depth) is registered
+    /// as a bit-slice of the subject.
     fn build_ctor_case_pattern(
         &self,
         pat_node: &AstNode,
@@ -1487,50 +1491,140 @@ impl<'d> Converter<'d> {
         let Type::Usual(typedef_sym, args) = subject_typ else {
             unreachable!("ctor pattern subject must be a typedef type, got {subject_typ:?}")
         };
-        let symboltable = self.db.get_symboltable();
-        let AstNodePayload::PatCtor(pat_ctor) = pat_node.payload() else {
-            unreachable!("expected PatCtor node")
-        };
-        let ctor_name = pat_node.parsing().string(pat_ctor.name);
-        let ctor_slot = symboltable
-            .slot(*typedef_sym, ctor_name)
-            .unwrap_or_else(|| panic!("unknown ctor name {ctor_name} in pattern"));
         let layout = tagged_layout(self.db, *typedef_sym, args);
-        let (tag_value, arg_widths) = layout.slot(ctor_slot.id());
+        let total_width = layout.tag_width + layout.max_payload;
+        // LSB-first pattern bits, one per subject bit; '?' = don't-care.
+        let mut pattern_bits = vec!['?'; total_width as usize];
+        let scope = pat_node.parent().map(|p| p.id());
+        self.encode_pattern_bits(
+            pat_node,
+            subject_expr,
+            subject_typ,
+            0,
+            &mut pattern_bits,
+            scheduler,
+            bound_keys,
+            scope,
+        );
+        let pattern: String = pattern_bits.into_iter().rev().collect();
+        verilog::CasePattern::PatternLit(verilog::PatternLit {
+            width: total_width,
+            radix: Radix::Bin,
+            pattern,
+        })
+    }
 
-        // Compute bit ranges: tag at [tag_width-1:0], then args from last to first.
-        let mut bit_ranges = vec![(0u16, 0u16); arg_widths.len()];
-        let mut current_lo = layout.tag_width;
-        for j in (0..arg_widths.len()).rev() {
-            let w = arg_widths[j];
-            bit_ranges[j] = (current_lo, current_lo + w.saturating_sub(1));
-            current_lo += w;
-        }
-        // Register subst for each bound variable as a direct bit-slice.
-        for (j, bound_var) in pat_node.children().iter().enumerate() {
-            let Some(var_path) = bound_var.path() else { continue };
-            let var_name = bound_var.parsing.string(var_path)
-                .to_str_lossy().into_owned();
-            let (lo, hi) = bit_ranges[j];
-            let slice_expr = verilog::Expr::IndexRange(verilog::expr::IndexRange {
-                subject: Box::new(subject_expr.clone()),
-                index_hi: Box::new(constant_index_expr(hi)),
-                index_lo: Box::new(constant_index_expr(lo)),
-            });
-            scheduler.subst.insert(var_name.clone(), slice_expr);
-            if let Some(scope) = pat_node.parent() {
-                scheduler.subst_scope.insert(var_name.clone(), scope.id());
+    /// Recursively encode `pat_node` into `pattern_bits` (LSB-first,
+    /// one entry per bit of the top-level subject, '?' = don't-care),
+    /// registering every bound variable (at any nesting depth) into
+    /// `scheduler.subst` as a bit-slice of `subject_expr`.
+    ///
+    /// `base` is the bit offset of this sub-pattern's subject within
+    /// the top-level subject.  `scope` is the AST node owning the
+    /// top-level pattern (the match node), used for shadowing
+    /// resolution of bound variables.
+    fn encode_pattern_bits(
+        &self,
+        pat_node: &AstNode,
+        subject_expr: &verilog::Expr,
+        subject_typ: &Type,
+        base: u16,
+        pattern_bits: &mut Vec<char>,
+        scheduler: &mut ExprScheduler,
+        bound_keys: &mut Vec<String>,
+        scope: Option<AstNodeId>,
+    ) {
+        let width = type_width(subject_typ, self.db);
+        // Place the exact bits of `value` (zero-extended to `bit_width`)
+        // into the pattern at [base, base + bit_width).
+        let place_bits = |value: WordValue, bit_width: usize, pattern_bits: &mut [char]| {
+            let bits = format!("{:0>width$b}", value, width = bit_width);
+            for (i, c) in bits.chars().rev().enumerate() {
+                pattern_bits[base as usize + i] = c;
+            }
+        };
+        let mut bind_var = |var_name: String, lo: u16, var_width: u16, scheduler: &mut ExprScheduler| {
+            let expr = if lo == 0 && var_width == width {
+                subject_expr.clone()
+            } else {
+                slice_expr(subject_expr, lo, var_width)
+            };
+            scheduler.subst.insert(var_name.clone(), expr);
+            if let Some(scope) = scope {
+                scheduler.subst_scope.insert(var_name.clone(), scope);
             }
             bound_keys.push(var_name);
+        };
+        match pat_node.payload() {
+            AstNodePayload::PatIdent(pat_ident) => {
+                // Ident patterns match everything and bind the entire
+                // sub-subject to the variable.
+                let var_name = pat_node.parsing().string(pat_ident.name).to_str_lossy().into_owned();
+                bind_var(var_name, base, width, scheduler);
+            }
+            AstNodePayload::PatDontcare => {}
+            AstNodePayload::PatWordLit(pat_word_lit) => {
+                let literal = pat_node.parsing().string(pat_word_lit.literal).to_str_lossy().into_owned();
+                let (value, _lit_width) = parse_word_literal(&literal);
+                place_bits(value, width as usize, pattern_bits);
+            }
+            AstNodePayload::PatBitLit(pat_bit_lit) => {
+                pattern_bits[base as usize] = if pat_bit_lit.literal { '1' } else { '0' };
+            }
+            AstNodePayload::PatEnumerant(pat_enumerant) => {
+                let Type::Usual(typedef_sym, args) = subject_typ else {
+                    unreachable!("enumerant pattern subject must be a typedef type, got {subject_typ:?}")
+                };
+                let symboltable = self.db.get_symboltable();
+                let enumerant_name = pat_node.parsing().string(pat_enumerant.name);
+                let enumerant_sym = symboltable
+                    .slot(*typedef_sym, enumerant_name)
+                    .unwrap_or_else(|| panic!("unknown enumerant name {enumerant_name} in pattern"));
+                let layout = tagged_layout(self.db, *typedef_sym, args);
+                let (tag_value, _) = layout.slot(enumerant_sym.id());
+                place_bits(tag_value, layout.tag_width as usize, pattern_bits);
+            }
+            AstNodePayload::PatCtor(pat_ctor) => {
+                let Type::Usual(typedef_sym, args) = subject_typ else {
+                    unreachable!("ctor pattern subject must be a typedef type, got {subject_typ:?}")
+                };
+                let symboltable = self.db.get_symboltable();
+                let ctor_name = pat_node.parsing().string(pat_ctor.name);
+                let ctor_slot = symboltable
+                    .slot(*typedef_sym, ctor_name)
+                    .unwrap_or_else(|| panic!("unknown ctor name {ctor_name} in pattern"));
+                let layout = tagged_layout(self.db, *typedef_sym, args);
+                let (tag_value, arg_widths) = layout.slot(ctor_slot.id());
+                place_bits(tag_value, layout.tag_width as usize, pattern_bits);
+                // Compute arg bit ranges relative to `base`:
+                // tag at [base, base + tag_width), then args last-to-first.
+                let mut bit_ranges = vec![(0u16, 0u16); arg_widths.len()];
+                let mut current_lo = layout.tag_width;
+                for j in (0..arg_widths.len()).rev() {
+                    let w = arg_widths[j];
+                    bit_ranges[j] = (current_lo, current_lo + w.saturating_sub(1));
+                    current_lo += w;
+                }
+                let sig = self.db.get_ctor_signature(ctor_slot.id());
+                for (j, (child, (_param_name, param_typ))) in
+                    pat_node.children().iter().zip(sig.parameters.iter()).enumerate()
+                {
+                    let arg_typ = substitute(param_typ, args);
+                    let (rel_lo, _rel_hi) = bit_ranges[j];
+                    self.encode_pattern_bits(
+                        child,
+                        subject_expr,
+                        &arg_typ,
+                        base + rel_lo,
+                        pattern_bits,
+                        scheduler,
+                        bound_keys,
+                        scope,
+                    );
+                }
+            }
+            _ => unreachable!("expected pattern node"),
         }
-        // Build casez pattern: ?'s for payload, exact binary tag at LSB
-        let tag_bin = format!("{:0>width$b}", tag_value, width = layout.tag_width as usize);
-        let question_marks = "?".repeat(layout.max_payload as usize);
-        verilog::CasePattern::PatternLit(verilog::PatternLit {
-            width: layout.tag_width + layout.max_payload,
-            radix: Radix::Bin,
-            pattern: format!("{}{}", question_marks, tag_bin),
-        })
     }
 
     /// Build a `casez` pattern for a `#Name` enumerant pattern.
@@ -2957,6 +3051,16 @@ fn constant_word_expr(width: Width, value: WordValue) -> verilog::Expr {
 
 fn constant_index_expr(index: Width) -> verilog::Expr {
     constant_word_expr(32, u64::from(index))
+}
+
+/// A bit-slice `[lo + w - 1 : lo]` of `subject` — the Verilog form of
+/// a bound pattern variable's slice of the match subject.
+fn slice_expr(subject: &verilog::Expr, lo: u16, w: u16) -> verilog::Expr {
+    verilog::Expr::IndexRange(verilog::expr::IndexRange {
+        subject: Box::new(subject.clone()),
+        index_hi: Box::new(constant_index_expr(lo + w - 1)),
+        index_lo: Box::new(constant_index_expr(lo)),
+    })
 }
 
 /// Evaluate a Verilog IR expression to a constant bit string (MSB-first),
