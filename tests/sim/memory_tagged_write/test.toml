@@ -1,0 +1,2 @@
+kind = "sim"
+description = "Memory write through an index unpacked from a tagged (`Valid[...]`) channel: the generated Verilog must apply exactly one range-select to a plain identifier, since chained part-selects (`mem[a][b] <= v`) are rejected by iverilog at elaboration and silently mis-elaborated by yosys"

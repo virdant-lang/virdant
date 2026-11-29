@@ -1,0 +1,62 @@
+//! Test top for writing a `memory` with an index unpacked from a tagged
+//! (`Valid[...]`) channel.
+//!
+//! Unpacking `req->addr` from `@Valid(req)` on a `Valid[WriteReq]` channel
+//! yields a chain of slices on `write`. The normalizer must lift every
+//! slice but the last into a temp wire: chained part-selects
+//! (`cells[write[a:b][c:d]] <= v`) are not legal Verilog — iverilog
+//! rejects them at elaboration and yosys can silently mis-elaborate them.
+
+//> A memory write request: the address and the word to store.
+pub struct type WriteReq {
+    addr : Word[4]
+    data : Word[8]
+}
+
+//> The RAM under test: the write driver's index unpacks the tagged
+//> `write` channel.
+pub mod Ram {
+    //> Primary clock.
+    incoming clock : Clock
+
+    //> The tagged write channel the index is unpacked from.
+    incoming write : Valid[WriteReq]
+
+    //> Read address.
+    incoming read_addr : Word[4]
+
+    //> Combinational read of the addressed word.
+    outgoing read_data : Word[8] dependson read_addr {
+        it := cells[dyn read_addr]
+    }
+
+    memory cells[16] : Word[8]
+
+    match write {
+        with @Valid(req) {
+            cells[dyn req->addr[4..0]] <= req->data
+        }
+    }
+}
+
+pub mod Top {
+    //> Primary clock.
+    incoming clock : Clock
+
+    //> The tagged write channel.
+    incoming write : Valid[WriteReq]
+
+    //> Read address.
+    incoming read_addr : Word[4]
+
+    //> RAM read port.
+    outgoing read_data : Word[8] dependson read_addr
+
+    mod ram of Ram {
+        it.clock := clock
+        it.write := write
+        it.read_addr := read_addr
+    }
+
+    read_data := ram.read_data
+}

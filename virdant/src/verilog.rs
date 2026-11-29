@@ -715,7 +715,17 @@ impl Normalizer {
     fn normalize_stmt(&mut self, stmt: &mut Stmt) {
         match stmt {
             Stmt::AssignBlocking(a) => self.normalize_expr(&mut a.expr),
-            Stmt::AssignNonBlocking(a) => self.normalize_expr(&mut a.expr),
+            // A memory write's word index is an rvalue in the emitted
+            // statement, but it may itself be a chained/non-`Reference`
+            // select (e.g. unpacking a tagged socket channel), which
+            // iverilog rejects and yosys can mis-elaborate.  Normalize it
+            // like any other expression.
+            Stmt::AssignNonBlocking(a) => {
+                if let Some(index) = a.index.as_mut() {
+                    self.normalize_expr(index);
+                }
+                self.normalize_expr(&mut a.expr);
+            }
             Stmt::Display(d) => {
                 for e in d.exprs.iter_mut() {
                     self.normalize_expr(e);
