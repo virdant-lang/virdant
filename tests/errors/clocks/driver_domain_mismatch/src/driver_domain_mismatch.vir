@@ -22,7 +22,11 @@ pub mod Mixed {
     }
 
     // `initial` statements drive too, and are checked the same way.
+    // (A component reference in the value is itself an error —
+    // `InitialNotConstant` — and the domain check still reports on
+    // the same statement.)
     reg bad_seed : Word[4] {
+        // CHECK: initial value for bad_seed must be a constant clock-domain expression
         // CHECK: Domain mismatch: cannot drive `bad_seed` (clocked by `clock`) with async
         initial it <= ext_data
         it <= it + 1w4
@@ -113,6 +117,6 @@ pub mod TwoClocks {
 }
 
 // CHECK: FAILED with
-// CHECK: 7 ERROR
+// CHECK: 8 ERROR
 // CHECK-NOT: WARNING
 // CHECK: Check failed

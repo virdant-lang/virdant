@@ -233,6 +233,11 @@ pub enum DiagnosticPayload {
     InitialMultiple(InitialMultiple),
     /// An `initial` statement appears inside an `if` or `match` block.
     InitialInsideIfMatch(InitialInsideIfMatch),
+    /// An `initial` statement's value does not infer a constant clock
+    /// domain: literals, enumerants, and references to
+    /// provably-constant components are supported; other component
+    /// references are not.
+    InitialNotConstant(InitialNotConstant),
     /// An `initial` statement appears in a module reachable from a top
     /// module bound to a `@noinitial` platform.  The path names the
     /// instantiation chain from the top module down to the module
@@ -860,6 +865,11 @@ pub struct InitialInsideIfMatch {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InitialNotConstant {
+    pub target: BString,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InitialNoinitialPlatform {
     pub platform: BString,
     /// Fully-qualified module names, from the top module bound to the
@@ -1445,6 +1455,12 @@ impl Diagnostic {
                     d.target,
                 ).into()
             }
+            DiagnosticPayload::InitialNotConstant(d) => {
+                format!(
+                    "initial value for {} must be a constant clock-domain expression",
+                    d.target,
+                ).into()
+            }
             DiagnosticPayload::InitialNoinitialPlatform(d) => {
                 let path = d
                     .path
@@ -1723,6 +1739,7 @@ impl Diagnostic {
             DiagnosticPayload::InitialForNonReg(_) => "InitialForNonReg",
             DiagnosticPayload::InitialMultiple(_) => "InitialMultiple",
             DiagnosticPayload::InitialInsideIfMatch(_) => "InitialInsideIfMatch",
+            DiagnosticPayload::InitialNotConstant(_) => "InitialNotConstant",
             DiagnosticPayload::InitialNoinitialPlatform(_) => "InitialNoinitialPlatform",
             DiagnosticPayload::CombinationalLoop(_) => "CombinationalLoop",
             DiagnosticPayload::DependsonCycle(_) => "DependsonCycle",
@@ -1845,7 +1862,7 @@ from_diagnostic! {
     UnusedOnSink, UnusedOnOutgoingWire,
     CombinationalLoop, DependsonCycle, DependsonBadCarrier, DependsonBadEntry,
     DependsonUndeclared, DependsonUnused, WhereNotIt,
-    InitialForNonReg, InitialMultiple, InitialInsideIfMatch, InitialNoinitialPlatform,
+    InitialForNonReg, InitialMultiple, InitialInsideIfMatch, InitialNotConstant, InitialNoinitialPlatform,
     ExpectedPlatform, PlatformMissingPort, PlatformExtraPort, PlatformPortDirMismatch,
     DriveUndeclaredPlatformPort, UseUndeclaredPlatformPort,
     PlatformPortTypeMismatch, PlatformWireRegPort, DefaultOutsidePlatformPort, UnknownAnnotation, NotYetImplemented, TypeArgCount,

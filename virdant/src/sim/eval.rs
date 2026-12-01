@@ -382,9 +382,6 @@ impl Expr {
         match self.payload() {
             ExprPayload::Reference(reference) => {
                 let value = context.get(&reference.referent);
-                if value.width() != Self::layouts(context).type_width(self.typ()) {
-                    eprintln!("DEBUG ref width mismatch: referent={:?} got_width={} node_typ={:?}", reference.referent, value.width(), self.typ());
-                }
                 self.val_value(value)
             }
             ExprPayload::Paren(paren) => paren.subject.eval(context),
@@ -817,9 +814,6 @@ impl Expr {
         let lo = index_range.index_lo;
         let hi = index_range.index_hi; // exclusive
         let val = index_range.subject.eval(context);
-        if hi as usize > val.width() as usize {
-            eprintln!("DEBUG index_range: lo={lo} hi={hi} subject_width={} subject_typ={:?} subject_bits_width={}", val.width(), Self::layouts(context).type_of(val.typ_id()), val.width());
-        }
         // Small path: slice the inline `u64` directly — same result as
         // `Value::slice` + `Value::new` without materialising a `BitPat`.
         match &val.0 {

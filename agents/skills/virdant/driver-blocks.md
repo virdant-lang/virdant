@@ -387,7 +387,12 @@ mod DownCounter {
 Rules:
 
 - The target must be a `reg` or `outgoing reg`.
-- The value must be a constant (no component references).
+- The value must be a constant clock-domain expression: literals,
+  enumerants, and references to provably-constant components (a
+  stateless `wire`/`net`/`outgoing` driven only by a constant
+  expression, transitively). References to `reg`s, ports,
+  input-driven wires, or conditionally-driven components are rejected
+  (`InitialNotConstant`).
 - `initial` is NOT a driver; the register still needs its `<=` driver.
 - At most one `initial` per register.
 - `initial` may not appear inside an `if` or `match` block.

@@ -12,10 +12,12 @@ use crate::db::Db;
 use crate::sim::bits::BitPat;
 use crate::sim::circuit::Circuit;
 use crate::sim::eval::{Context, Value};
+use crate::sim::expr::Referent;
 use crate::sim::layout::{TypeId, TypeLayoutIndex};
 use crate::sim::scheduler::{Callback, Event, EventCallback, Scheduler};
 use crate::sim::state::State;
 use crate::types::Type;
+use indexmap::IndexSet;
 use std::cell::RefCell;
 use std::io::Write;
 use std::ops::Deref;
@@ -198,15 +200,62 @@ impl Sim {
             dispatching: false,
         };
 
+        sim.apply_constant_values();
         sim.apply_initials();
         sim.flow_all();
         sim
     }
 
-    /// Set every register with an `initial` statement to its initial value
-    /// (registers without one keep their `InitStrategy` value).
-    /// `initial` expressions are constant, so they are evaluated in an
-    /// empty context; propagation happens in the following `flow_all`.
+    /// Settles the provably-constant components
+    /// (`Circuit::constant_exprs` and `Circuit::constant_aliases`) into
+    /// the state before `initial` statements run, so an `initial` may
+    /// reference a constant-valued `wire`.  Dependencies resolve in
+    /// repeated rounds: a constant depends only on constants, so the
+    /// rounds terminate within one pass per component.
+    fn apply_constant_values(&mut self) {
+        let mut settled: IndexSet<SignalId> = IndexSet::new();
+        loop {
+            let mut progressed = false;
+            for (signal_id, refs) in &self.circuit.constant_referents {
+                if settled.contains(signal_id) {
+                    continue;
+                }
+                if !refs.iter().all(|(_, id)| settled.contains(id)) {
+                    continue;
+                }
+                let Some(expr) = self.circuit.constant_exprs.get(signal_id) else { continue };
+                let entries: Vec<(Referent, Value)> = refs
+                    .iter()
+                    .map(|(r, id)| (r.clone(), self.state.get(*id)))
+                    .collect();
+                let context = Context::new(entries, self.circuit.type_layout_index.clone());
+                let value = expr.eval(&context);
+                self.state.set_val(*signal_id, value);
+                settled.insert(*signal_id);
+                progressed = true;
+            }
+            for (sink_id, peer_id) in &self.circuit.constant_aliases {
+                if settled.contains(sink_id) || !settled.contains(peer_id) {
+                    continue;
+                }
+                let value = self.state.get(*peer_id);
+                self.state.set_val(*sink_id, value);
+                settled.insert(*sink_id);
+                progressed = true;
+            }
+            if !progressed {
+                break;
+            }
+        }
+    }
+
+    /// Set every register with an `initial` statement to its initial
+    /// value (registers without one keep their `InitStrategy` value).
+    /// `initial` expressions are constant clock-domain expressions
+    /// (gated by `check_initial`), evaluated against a context binding
+    /// each expression's resolved referents; the constant components
+    /// they name were settled by `apply_constant_values`.  Propagation
+    /// happens in the following `flow_all`.
     fn apply_initials(&mut self) {
         let initials: Vec<(SignalId, Arc<crate::sim::expr::Expr>)> = self
             .circuit
@@ -218,8 +267,18 @@ impl Sim {
             return;
         }
 
-        let context = Context::new(vec![], self.circuit.type_layout_index.clone());
         for (signal_id, expr) in initials {
+            let entries: Vec<(Referent, Value)> = self
+                .circuit
+                .initial_referents
+                .get(&signal_id)
+                .map(|refs| {
+                    refs.iter()
+                        .map(|(r, id)| (r.clone(), self.state.get(*id)))
+                        .collect()
+                })
+                .unwrap_or_default();
+            let context = Context::new(entries, self.circuit.type_layout_index.clone());
             let value = expr.eval(&context);
             self.state.set_val(signal_id, value);
         }

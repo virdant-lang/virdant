@@ -36,7 +36,23 @@ pub mod Initial {
         it <= inp
     }
 
-    out := plain + zext(counter) + zext(down) + oreg
+    // A constant-valued `wire` may set an `initial`: its value is
+    // provably constant (the simulator settles constant components
+    // before evaluating `initial` expressions; see
+    // tests/run/initial_constant_wire).  Chained constant wires and
+    // constant expressions over them qualify too.
+    wire seed : Word[8] {
+        it := 0x2a
+    }
+    wire seed2 : Word[8] {
+        it := seed
+    }
+    reg from_wire : Word[8] {
+        initial it <= seed2 + 1
+        it <= it + 1
+    }
+
+    out := plain + zext(counter) + zext(down) + oreg + from_wire
 }
 
 // CHECK-NOT: ERROR

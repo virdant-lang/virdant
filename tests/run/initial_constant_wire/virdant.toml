@@ -1,0 +1,5 @@
+[project]
+name = "initial_constant_wire"
+
+[prog]
+top = "initial_constant_wire::InitialConstantWireTest"

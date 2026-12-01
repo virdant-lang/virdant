@@ -62,6 +62,21 @@ pub(super) struct Circuit {
     /// values to produce an eval `Context`.  Computed once in `Circuit::new`;
     /// the runtime never re-walks the `Expr` tree to find referents.
     pub(super) resolved_referents: IndexMap<SignalId, Vec<(Referent, SignalId)>>,
+    /// Provably-constant components (see `check_initial::constant_clocking`):
+    /// `Sim::apply_constant_values` evaluates these before `initial`
+    /// statements run, so an `initial` may reference a constant-valued
+    /// `wire`.
+    pub(super) constant_exprs: IndexMap<SignalId, Arc<Expr>>,
+    /// Per constant component: its resolved referents, the dependency
+    /// list that orders the evaluation rounds.
+    pub(super) constant_referents: IndexMap<SignalId, Vec<(Referent, SignalId)>>,
+    /// Constant components that are alias copies (`it := peer`, lowered
+    /// to an alias): `(sink, peer)`.  Their value is copied from the
+    /// peer rather than evaluated from an expression.
+    pub(super) constant_aliases: Vec<(SignalId, SignalId)>,
+    /// Per `initial` statement: its resolved referents — the context
+    /// `Sim::apply_initials` evaluates the expression against.
+    pub(super) initial_referents: IndexMap<SignalId, Vec<(Referent, SignalId)>>,
 }
 
 /// Per-memory precomputed simulation data.
@@ -200,6 +215,91 @@ impl Circuit {
         }
         resolved_referents.extend(memory_referents);
 
+        // Provably-constant components, as a fixed point over the
+        // candidates below (the qualifying rule mirrors
+        // `check_initial::constant_clocking`).  Sim-specific terms:
+        // a `Location` referent is a pattern-bound variable, bound at
+        // eval time from a constant subject; an `Owner` referent
+        // (`it := it`) or an unresolvable one makes the value
+        // non-constant.
+        let mut constant_candidates: Vec<(SignalId, Arc<Expr>)> = Vec::new();
+        let mut constant_alias_candidates: Vec<(SignalId, SignalId)> = Vec::new();
+        for elab_component in elaboration.components() {
+            let elab_id = elab_component.id();
+            if !matches!(
+                elab_component.component_kind(),
+                ComponentKind::Wire
+                    | ComponentKind::OutgoingWire
+                    | ComponentKind::Outgoing
+                    | ComponentKind::Net
+            ) {
+                continue;
+            }
+            if let Some(peer_id) = elab_component.alias() {
+                constant_alias_candidates.push((elab_id, peer_id));
+                continue;
+            }
+            if !matches!(elab_component.driver(), Some(crate::analysis::drivers::Driver::Expr(..))) {
+                continue;
+            }
+            if let Some(expr) = exprs.get(&elab_id) {
+                constant_candidates.push((elab_id, expr.clone()));
+            }
+        }
+        let mut constant_set: IndexSet<SignalId> = IndexSet::new();
+        let mut constant_exprs: IndexMap<SignalId, Arc<Expr>> = IndexMap::new();
+        let mut constant_referents: IndexMap<SignalId, Vec<(Referent, SignalId)>> =
+            IndexMap::new();
+        let mut constant_aliases: Vec<(SignalId, SignalId)> = Vec::new();
+        loop {
+            let mut changed = false;
+            for (elab_id, expr) in &constant_candidates {
+                if constant_set.contains(elab_id) {
+                    continue;
+                }
+                let resolved = compute_resolved_referents(db, &elaboration, *elab_id, expr);
+                let raw_component_referents = collect_referents(expr)
+                    .iter()
+                    .filter(|r| !matches!(r, Referent::Location(_)))
+                    .count();
+                if resolved.len() == raw_component_referents
+                    && resolved
+                        .iter()
+                        .all(|(r, id)| match r {
+                            Referent::Owner => false,
+                            _ => constant_set.contains(id),
+                        })
+                {
+                    constant_set.insert(*elab_id);
+                    constant_exprs.insert(*elab_id, expr.clone());
+                    constant_referents.insert(*elab_id, resolved);
+                    changed = true;
+                }
+            }
+            for (sink_id, peer_id) in &constant_alias_candidates {
+                if constant_set.contains(sink_id) {
+                    continue;
+                }
+                if constant_set.contains(peer_id) {
+                    constant_set.insert(*sink_id);
+                    constant_aliases.push((*sink_id, *peer_id));
+                    changed = true;
+                }
+            }
+            if !changed {
+                break;
+            }
+        }
+
+        // In checked code these all name provably-constant components
+        // (see `check_initial`), settled by `apply_constant_values`.
+        let mut initial_referents: IndexMap<SignalId, Vec<(Referent, SignalId)>> =
+            IndexMap::new();
+        for (signal_id, expr) in &initial_exprs {
+            let entries = compute_resolved_referents(db, &elaboration, *signal_id, expr);
+            initial_referents.insert(*signal_id, entries);
+        }
+
         let type_layout_index = TypeLayoutIndex::from_parts(layouts, interner);
 
 
@@ -260,6 +360,10 @@ impl Circuit {
             memories: dense_memories,
             initial_exprs,
             resolved_referents,
+            constant_exprs,
+            constant_referents,
+            constant_aliases,
+            initial_referents,
         }
     }
 
@@ -345,9 +449,10 @@ fn compute_resolved_referents(
                 let full_path: BString = format!("{prefix}.{}", comp.path()).into();
                 if let Some(elab_comp) = elaboration.resolve(&full_path) {
                     out.push((referent, elab_comp.id()));
-                } else {
-                    eprintln!("DEBUG unresolved referent: owner={:?} prefix={prefix:?} comp_path={:?} full={full_path:?}", elaboration.component(owner_id).path().as_bstr(), comp.path().as_bstr());
                 }
+                // An unresolved referent contributes no binding: the
+                // eval falls back through `Context::get`'s default.  In
+                // checked code this does not happen.
             }
         }
     }

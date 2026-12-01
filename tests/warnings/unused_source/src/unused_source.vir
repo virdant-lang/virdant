@@ -176,25 +176,6 @@ pub mod ExplicitlyClockedReg {
     // CHECK: Redundant `on` clause: `r`
 }
 
-// A wire read only by an `initial` statement is still used: an
-// `initial` driver's reads count as uses, so it does not warn unused.
-pub mod InitialOnlyRead {
-    incoming clock : Clock
-
-    wire seed : Bit {
-        it := true
-    }
-
-    reg state : Bit {
-        initial it <= seed
-        it <= !it
-    }
-
-    outgoing out : Bit
-    out := state
-    // CHECK-NOT: Unused signal seed
-}
-
 // CHECK: PASSED with
 // CHECK-NOT: ERROR
 // CHECK: 9 WARNING

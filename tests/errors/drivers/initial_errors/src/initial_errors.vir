@@ -33,10 +33,23 @@ pub mod InitialErrors {
     initial nope <= 0
     // CHECK: Missing annotation
 
-    out := w + r + s
+    // A reference to a stateful component is rejected: a register's
+    // time-0 value is its `initial` (or unspecified), not its clocked
+    // driver, so it is not provably constant even when the driver is a
+    // literal.  (A constant-valued `wire` IS accepted: the simulator
+    // settles constant components before evaluating initials; see
+    // tests/run/initial_constant_wire.)
+    reg v : Word[8]
+    v <= 0
+    reg u : Word[8]
+    // CHECK: initial value for u must be a constant clock-domain expression
+    initial u <= v
+    u <= u + 1
+
+    out := w + r + s + v + u
 }
 
 // CHECK: FAILED with
-// CHECK: 5 ERROR
+// CHECK: 6 ERROR
 // CHECK-NOT: WARNING
 // CHECK: Check failed

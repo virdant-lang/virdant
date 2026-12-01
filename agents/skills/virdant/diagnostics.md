@@ -191,6 +191,7 @@ module's incoming clock ports. See ./driver-blocks.md and ./memory.md.
   wire` / submodule outgoing ports are fine: they are readable).
 * `initial` errors:
   * `initial targets non-register component X`.
+  * `initial value for X must be a constant clock-domain expression`.
   * `multiple initial statements for register X`.
   * `initial statement for X must not appear inside an if/match block`.
   * `Unresolved component X` for a bad target.

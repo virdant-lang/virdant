@@ -1,0 +1,68 @@
+// Self-checking `kind = "run"` test: an `initial` statement whose
+// value references a constant-valued `wire`.  The simulator settles
+// the provably-constant components (`Sim::apply_constant_values`)
+// before evaluating `initial` expressions, so the register powers on
+// at the wire's value instead of an unspecified one.  Covers a direct
+// reference, a chain of constant wires, and a constant expression
+// over them.
+
+import virt
+
+pub mod InitialConstantWireTest for virt::Virt {
+    //> Primary clock.
+    incoming clock : Clock
+
+    outgoing exit : Valid[Word[8]]
+
+    //> A constant-valued wire: its only driver is a literal, so its
+    //> value is provably constant.
+    wire seed : Word[16] {
+        it := 7
+    }
+
+    //> A chain of constant wires: `seed2` references `seed`, so it is
+    //> provably constant through the fixed point.
+    wire seed2 : Word[16] {
+        it := seed
+    }
+
+    //> Initialized from the chained wire plus a constant offset: must
+    //> power on at 9, then count down each cycle.
+    reg counter : Word[16] {
+        initial it <= seed2 + 2
+        it <= it - 1
+    }
+
+    //> A literal-initialized register checked alongside.
+    reg direct : Word[16] {
+        initial it <= 3
+        it <= it + 1
+    }
+
+    //> Cycle counter for the per-cycle verdicts below.
+    reg step : Word[2] {
+        initial it <= 0
+        it <= it + 1
+    }
+
+    //> Running verdict: cycle 0 must see the power-on values (9 and
+    //> 3); cycle 1 the first edge's values (8 and 4).  `it &&` folds,
+    //> so a mismatch on any checked cycle latches the failure.
+    reg all_ok : Bit {
+        initial it <= true
+        it <= match step : Word[2] {
+            with 0w2 => it && counter == 9 && direct == 3
+            with 1w2 => it && counter == 8 && direct == 4
+            else => it
+        }
+    }
+
+    // After cycle 1 has been verdicted, report and stop.
+    exit := if {
+        when step == 2w2 => @Valid(if {
+            when all_ok => 0w8
+            else => 1w8
+        })
+        else => @Invalid()
+    }
+}

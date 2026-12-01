@@ -112,10 +112,18 @@ impl Clocking {
                 self.join(node, parts)
             }
 
-            // Ctor application: all arguments join.
+            // Ctor application: all arguments join.  A payload-free
+            // ctor (`@Idle()`) has no arguments to join and denotes a
+            // plain constant — the empty join would otherwise yield
+            // `None`, indistinguishable from an uninferable subtree.
             AstNodePayload::ExprCtor(_) => {
-                let parts = node.children().iter().map(|arg| self.infer(arg)).collect();
-                self.join(node, parts)
+                let args = node.children();
+                if args.is_empty() {
+                    Some(Domain::Constant)
+                } else {
+                    let parts = args.iter().map(|arg| self.infer(arg)).collect();
+                    self.join(node, parts)
+                }
             }
 
             AstNodePayload::If => self.infer_if(node),
@@ -150,7 +158,7 @@ impl Clocking {
     /// rule between pattern bindings and `let`s.
     fn infer_reference(&mut self, node: &AstNode<'_>) -> Option<Domain> {
         if let Some(component) = self.component_analysis().component_at(node.location()) {
-            return self.component_domain(&component);
+            return self.constant_or_component_domain(&component);
         }
         let path = node.path()?;
         let name = node.parsing().string(path);
@@ -168,7 +176,7 @@ impl Clocking {
             None => self
                 .component_analysis()
                 .resolve(name)
-                .and_then(|component| self.component_domain(&component)),
+                .and_then(|component| self.constant_or_component_domain(&component)),
         }
     }
 

@@ -17,7 +17,7 @@ use crate::analysis::domain::Domain;
 use crate::analysis::symbols::Symbol;
 use crate::analysis::Location;
 use crate::diagnostics::Diagnostic;
-use crate::syntax::ast::AstNodeId;
+use crate::syntax::ast::{AstNode, AstNodeId};
 
 /// The clock-domain analysis of one mod def: the diagnostics it
 /// reported and the domain assigned to every checked subexpression.
@@ -51,6 +51,10 @@ pub struct Clocking {
     /// `check::bind_submodule_clocks`).  Components absent from this
     /// map have no parent-view domain and are not checked.
     submodule_domains: IndexMap<ComponentId, Domain>,
+    /// Components whose values are provably constant: a reference to
+    /// one infers `Domain::Constant`.  Seeded by
+    /// `check_initial::constant_clocking`, which owns the definition.
+    constant_components: IndexSet<ComponentId>,
     /// Whether checking was skipped for this module (`@unsafe_clocks`,
     /// or one of the single-domain fast paths).
     skipped: bool,
@@ -66,6 +70,7 @@ impl Clocking {
             next_var: 1,
             guard_checks: IndexSet::new(),
             submodule_domains: IndexMap::new(),
+            constant_components: IndexSet::new(),
             diagnostics: vec![],
             skipped: true,
         }
@@ -86,8 +91,38 @@ impl Clocking {
         self.domains.get(&node_id).copied().flatten()
     }
 
+    /// Infers the domain of a standalone expression subtree.
+    ///
+    /// Unlike [`Self::domain_of`], this drives inference on the
+    /// subtree itself: the single-domain fast path skips the check
+    /// walk, so unique-clock modules have no memoized domains.
+    /// Inference is context-free and reports no diagnostics; returns
+    /// `None` when the subtree cannot be inferred (diagnosed
+    /// elsewhere).
+    pub fn infer_expr(&mut self, node: &AstNode<'_>) -> Option<Domain> {
+        self.infer(node)
+    }
+
     pub fn skipped(&self) -> bool {
         self.skipped
+    }
+
+    /// Seeds the set of provably-constant components (see the field's
+    /// docs).  Callers building the set re-seed a fresh `Clocking` per
+    /// round: domains memoized before the set grew are stale.
+    pub fn set_constant_components(&mut self, ids: IndexSet<ComponentId>) {
+        self.constant_components = ids;
+    }
+
+    /// The domain of a reference to `component`: `Constant` when the
+    /// component is provably constant, its declared/inferred domain
+    /// otherwise.
+    pub(crate) fn constant_or_component_domain(&self, component: &Component) -> Option<Domain> {
+        if self.constant_components.contains(&component.id()) {
+            Some(Domain::Constant)
+        } else {
+            self.component_domain(component)
+        }
     }
 
     /// Records the domain of an AST node.  A node's domain must never

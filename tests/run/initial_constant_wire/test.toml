@@ -1,0 +1,4 @@
+kind = "run"
+description = "An `initial` referencing a constant-valued `wire` (directly, through a chain, and in an expression): the simulator settles constant components before evaluating initials"
+cycle_limit = 4
+trace = false
