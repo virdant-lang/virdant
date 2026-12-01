@@ -31,6 +31,6 @@ pub mod WhenLoopMulti {
 }
 
 // CHECK: FAILED with
-// CHECK: 2 ERROR
+// CHECK: 3 ERROR
 // CHECK-NOT: WARNING
 // CHECK: Check failed

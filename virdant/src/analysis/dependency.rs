@@ -14,6 +14,7 @@ use indexmap::IndexSet;
 use crate::analysis::component::Component;
 use crate::analysis::component::ComponentAnalysis;
 use crate::analysis::component::ComponentId;
+use crate::analysis::Location;
 use crate::analysis::symbols::SymbolId;
 use crate::common::{ComponentKind, DriverType};
 use crate::db::Builder;
@@ -45,6 +46,11 @@ pub struct DependencyGraph {
 pub struct DependencyEdge {
     pub dependee: ComponentId,
     pub kind: EdgeKind,
+    /// Where the dependency was written: the driver statement (or
+    /// socket link, or platform `default` expression) that produced
+    /// this edge, for diagnostics.  `None` for edges with no single
+    /// written site.
+    pub site: Option<Location>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -103,6 +109,7 @@ pub(crate) fn build_dependency_graph(
         None,
         &[],
         None,
+        None,
     );
 
     // 2. Edges from platform `default <EXPR>` drivers: a synthesized
@@ -127,6 +134,7 @@ pub(crate) fn build_dependency_graph(
             EdgeKind::Combinational,
             None,
             None,
+            Some(expr_location),
         );
     }
 
@@ -154,6 +162,7 @@ fn collect_driver_edges(
     it_context: Option<&BStr>,
     cond_refs: &[ComponentId],
     let_env: Option<&LetEnv>,
+    site: Option<Location>,
 ) {
     for stmt in stmts {
         match stmt.payload() {
@@ -171,6 +180,7 @@ fn collect_driver_edges(
                     DriverType::Continuous => EdgeKind::Combinational,
                     DriverType::Latched => EdgeKind::Sequential,
                 };
+                let driver_site = Some(stmt.location());
 
                 // Walk the RHS expression for ExprReference nodes.
                 if let Some(expr_node) = stmt.driver() {
@@ -182,13 +192,14 @@ fn collect_driver_edges(
                         edge_kind,
                         it_context,
                         let_env,
+                        driver_site,
                     );
                 }
 
                 // The target also depends on every guard/subject of the
                 // enclosing `if`/`match` statements.
                 for cond in cond_refs {
-                    add_edge(edges, target_component.id(), *cond, edge_kind);
+                    add_edge(edges, target_component.id(), *cond, edge_kind, driver_site);
                 }
             }
             AstNodePayload::BidirectionalDriver => {
@@ -240,6 +251,7 @@ fn collect_driver_edges(
                                 rhs_component.id(),
                                 lhs_component.id(),
                                 EdgeKind::Combinational,
+                                Some(stmt.location()),
                             );
                         }
                         (Some(ComponentKind::Incoming), Some(ComponentKind::Outgoing)) => {
@@ -248,6 +260,7 @@ fn collect_driver_edges(
                                 lhs_component.id(),
                                 rhs_component.id(),
                                 EdgeKind::Combinational,
+                                Some(stmt.location()),
                             );
                         }
                         _ => {}
@@ -281,6 +294,7 @@ fn collect_driver_edges(
                         Some(name_with_context.as_bstr()),
                         cond_refs,
                         let_env,
+                        site,
                     );
                 }
             }
@@ -304,6 +318,7 @@ fn collect_driver_edges(
                             Some(name_with_context.as_bstr()),
                             cond_refs,
                             let_env,
+                            site,
                         );
                     }
                 }
@@ -328,6 +343,7 @@ fn collect_driver_edges(
                             Some(name_with_context.as_bstr()),
                             cond_refs,
                             let_env,
+                            site,
                         );
                     } else if component.kind == ComponentKind::Memory
                         && matches!(child.payload(), AstNodePayload::ModDefStmtBlock)
@@ -345,6 +361,7 @@ fn collect_driver_edges(
                             Some(name_with_context.as_bstr()),
                             cond_refs,
                             let_env,
+                            site,
                         );
                     }
                 }
@@ -364,6 +381,7 @@ fn collect_driver_edges(
                         it_context,
                         cond_refs,
                         let_env,
+                        site,
                     );
                 }
             }
@@ -395,7 +413,7 @@ fn collect_driver_edges(
                         it_context,
                         let_env,
                     ) {
-                        add_edge(edges, target_component.id(), dependee, edge_kind);
+                        add_edge(edges, target_component.id(), dependee, edge_kind, Some(stmt.location()));
                     }
                 }
                 if let Some(rhs_node) = stmt.driver() {
@@ -405,11 +423,11 @@ fn collect_driver_edges(
                         it_context,
                         let_env,
                     ) {
-                        add_edge(edges, target_component.id(), dependee, edge_kind);
+                        add_edge(edges, target_component.id(), dependee, edge_kind, Some(stmt.location()));
                     }
                 }
                 for cond in cond_refs {
-                    add_edge(edges, target_component.id(), *cond, edge_kind);
+                    add_edge(edges, target_component.id(), *cond, edge_kind, Some(stmt.location()));
                 }
             }
             AstNodePayload::If => {
@@ -443,6 +461,7 @@ fn collect_driver_edges(
                         it_context,
                         &arm_cond_refs,
                         let_env,
+                        site,
                     );
                 }
             }
@@ -474,6 +493,7 @@ fn collect_driver_edges(
                         it_context,
                         &arm_cond_refs,
                         let_env,
+                        site,
                     );
                 }
             }
@@ -485,6 +505,7 @@ fn collect_driver_edges(
                     it_context,
                     cond_refs,
                     let_env,
+                    site,
                 );
             }
             AstNodePayload::Let => {
@@ -524,6 +545,7 @@ fn collect_driver_edges(
                     it_context,
                     cond_refs,
                     Some(&env),
+                    site,
                 );
             }
             _ => {}
@@ -592,6 +614,7 @@ fn collect_references_in_expr(
     edge_kind: EdgeKind,
     it_context: Option<&BStr>,
     let_env: Option<&LetEnv>,
+    site: Option<Location>,
 ) {
     let parsing = expr.parsing;
     let mut stack: Vec<crate::syntax::ast::AstNodeId> = vec![expr.id()];
@@ -609,7 +632,7 @@ fn collect_references_in_expr(
                 if let Some(env) = let_env {
                     if let Some(refs) = env.get(name.as_bstr()) {
                         for dependee in refs {
-                            add_edge(edges, target, *dependee, edge_kind);
+                            add_edge(edges, target, *dependee, edge_kind, site);
                         }
                         continue;
                     }
@@ -626,7 +649,7 @@ fn collect_references_in_expr(
                 if let Some(dependee) =
                     component_analysis.resolve(name.as_bstr())
                 {
-                    add_edge(edges, target, dependee.id(), edge_kind);
+                    add_edge(edges, target, dependee.id(), edge_kind, site);
                 }
             }
         }
@@ -645,6 +668,7 @@ fn add_edge(
     source: ComponentId,
     dependee: ComponentId,
     kind: EdgeKind,
+    site: Option<Location>,
 ) {
     // Self-loops are allowed: a driver whose target appears in its own
     // RHS or in the guard of an enclosing `if`/`match` genuinely
@@ -653,7 +677,7 @@ fn add_edge(
     edges
         .entry(source)
         .or_default()
-        .push(DependencyEdge { dependee, kind });
+        .push(DependencyEdge { dependee, kind, site });
 }
 
 /// Resolve `it` references in a path string using the enclosing statement

@@ -47,12 +47,13 @@ struct PotentialityGraph {
     /// "created" by this module iff it uses at least one local edge;
     /// cycles living entirely inside a submodule are reported there.
     local_edges: Vec<(bstr::BString, bstr::BString)>,
-    /// The local *actual* edges (driver-derived): a cycle all of whose
-    /// edges are actual is a genuine combinational loop
+    /// The local *actual* edges (driver-derived), each with the
+    /// location of the driver statement that produced it: a cycle all
+    /// of whose edges are actual is a genuine combinational loop
     /// (`CombinationalLoop`); a cycle containing any declared edge
     /// (local declared, socket obligation, or imported) is a cycle in
     /// the *potentiality* of the design (`DependsonCycle`).
-    actual_edges: IndexSet<(bstr::BString, bstr::BString)>,
+    actual_edges: IndexMap<(bstr::BString, bstr::BString), Option<crate::analysis::Location>>,
 }
 
 pub(crate) fn build_combinational_cycle_check(
@@ -92,21 +93,21 @@ fn build_potentiality(
 
     let mut edges: IndexMap<bstr::BString, Vec<bstr::BString>> = IndexMap::new();
     let mut local_edges: Vec<(bstr::BString, bstr::BString)> = vec![];
-    let mut actual_edges: IndexSet<(bstr::BString, bstr::BString)> = IndexSet::new();
+    let mut actual_edges: IndexMap<(bstr::BString, bstr::BString), Option<crate::analysis::Location>> = IndexMap::new();
 
     let add_local = |edges: &mut IndexMap<bstr::BString, Vec<bstr::BString>>,
                          local_edges: &mut Vec<(bstr::BString, bstr::BString)>,
-                         actual_edges: &mut IndexSet<(bstr::BString, bstr::BString)>,
+                         actual_edges: &mut IndexMap<(bstr::BString, bstr::BString), Option<crate::analysis::Location>>,
                          source: &bstr::BString,
                          target: &bstr::BString,
-                         actual: bool| {
+                         actual: Option<crate::analysis::Location>| {
         edges
             .entry(source.clone())
             .or_default()
             .push(target.clone());
         let key = (source.clone(), target.clone());
-        if actual {
-            actual_edges.insert(key.clone());
+        if let Some(site) = actual {
+            actual_edges.entry(key.clone()).or_insert(Some(site));
         }
         local_edges.push(key);
     };
@@ -134,7 +135,7 @@ fn build_potentiality(
                 &mut actual_edges,
                 &src_path,
                 &dep_path,
-                true,
+                Some(edge.site.unwrap_or_else(|| dep_comp.location())),
             );
         }
     }
@@ -153,7 +154,7 @@ fn build_potentiality(
             &mut actual_edges,
             source,
             target,
-            false,
+            None,
         );
     }
 
@@ -233,19 +234,43 @@ fn check_module(
             }
             let all_actual = edges_of_cycle
                 .iter()
-                .all(|edge| graph.actual_edges.contains(edge));
+                .all(|edge| graph.actual_edges.contains_key(edge));
 
-            let region = moddef_region(builder, moddef);
+            // When every edge is an actual driver, emit one diagnostic
+            // per offending driver: each driver statement in the loop
+            // is underlined at its own site, each carrying the full
+            // component list.  Otherwise the cycle runs through a
+            // declared edge (`dependson`, socket obligation, `where`),
+            // which has no single driver, so emit one diagnostic at
+            // the closing component's declared name, falling back to
+            // the whole ModDef node.
             if all_actual {
-                diagnostics.push(Diagnostic::new(
-                    region,
-                    diagnostics::CombinationalLoop {
-                        components: comps,
-                    },
-                ));
+                let mut driver_regions: IndexSet<crate::common::source::Region> =
+                    IndexSet::new();
+                for edge in &edges_of_cycle {
+                    let site = graph
+                        .actual_edges
+                        .get(edge)
+                        .cloned()
+                        .flatten();
+                    let region = site
+                        .map(|site| builder.get_location_region(site))
+                        .unwrap_or_else(|| {
+                            component_region(builder, moddef, &edge.0)
+                        });
+                    driver_regions.insert(region);
+                }
+                for region in driver_regions {
+                    diagnostics.push(Diagnostic::new(
+                        region,
+                        diagnostics::CombinationalLoop {
+                            components: comps.clone(),
+                        },
+                    ));
+                }
             } else {
                 diagnostics.push(Diagnostic::new(
-                    region,
+                    component_region(builder, moddef, u),
                     diagnostics::DependsonCycle {
                         components: comps,
                     },
@@ -254,6 +279,28 @@ fn check_module(
             return;
         }
     }
+}
+
+/// A narrow region for a cycle diagnostic: the region of the
+/// component named `component_path` (the local edge that closes the
+/// cycle), preferring the declared name's region, falling back to the
+/// component's whole declaration, and finally to the enclosing
+/// ModDef node when the path does not resolve to a component.
+fn component_region(
+    builder: &mut Builder,
+    moddef: SymbolId,
+    component_path: &bstr::BString,
+) -> crate::common::source::Region {
+    let component_analysis = builder.get_component_analysis(moddef);
+    for (path, component) in component_analysis.components() {
+        if &path == component_path {
+            if let Some(region) = component.name_region() {
+                return region;
+            }
+            return builder.get_location_region(component.location());
+        }
+    }
+    moddef_region(builder, moddef)
 }
 
 /// The region of `moddef`'s ModDef node, for the diagnostic.

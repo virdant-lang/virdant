@@ -62,14 +62,18 @@ mod LoopC {
 // dependson req` for the server), which composes into a cycle at the
 // module containing both instances.
 //
-// CHECK: Cycle in the `dependson` relation
-//
 // Because the link alone drives every channel, the socketdef's
 // same-cycle obligations are also flagged against the link's implied
 // drives; these follow unavoidably from the scenario being tested.
+// The cycle diagnostic is anchored at the closing component's name
+// rather than the whole module, so after sorting by region it is
+// reported after the two obligations below (whose regions start on
+// earlier lines).
 //
 // CHECK: `c.req` could combinationally depend on `s.req` but does not declare it
 // CHECK: `s.ack` could combinationally depend on `c.ack` but does not declare it
+//
+// CHECK: Cycle in the `dependson` relation
 socket PingPong {
     outgoing req : Bit dependson ack
     incoming ack : Bit dependson req

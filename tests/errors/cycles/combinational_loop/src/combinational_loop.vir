@@ -7,12 +7,12 @@ pub mod Loop {
     wire x : Word[8]
     wire y : Word[8]
     wire z : Word[8]
-    x := y
+    x := y + 1
     y := z
     z := x
 }
 
 // CHECK: FAILED with
-// CHECK: 1 ERROR
+// CHECK: 3 ERROR
 // CHECK-NOT: WARNING
 // CHECK: Check failed
