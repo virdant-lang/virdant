@@ -1,0 +1,18 @@
+// A widthless argument to word(...) cannot infer a width: word()'s
+// result width is the sum of its arguments' widths, so the argument
+// widths must already be known.  The expression reports exactly one
+// CantInfer error; it must NOT cascade a second WrongType error from
+// checking the partial width against the driver's type.
+
+pub mod CantInferWord {
+    outgoing out : Word[32]
+    // 0x03 has no `w` suffix and no context to infer a width from.
+    // CHECK: Can't infer
+    // CHECK-NOT: Wrong type
+    out := word(0x03, 0w8)
+}
+
+// CHECK: FAILED with
+// CHECK: 1 ERROR
+// CHECK-NOT: WARNING
+// CHECK: Check failed

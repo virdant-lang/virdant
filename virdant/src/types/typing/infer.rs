@@ -204,17 +204,22 @@ impl Typing {
     ) -> Result<Option<Type>, ()> {
         // We can assume we have a width-less WordLit here, since it would have been inferred earlier.
         let mut total_width = 0;
-        let mut diagnostics: Vec<Diagnostic> = vec![];
         let mut uninferred_child = false;
         let args = node.args().unwrap();
 
         for child in args {
             match self.infer(builder, context.clone(), &child) {
+                // A widthless argument contributes no width: report
+                // CantInfer at that argument and bail out below,
+                // without annotating the node, so the check pass does
+                // not cascade a spurious "Wrong type" on top of the
+                // partial width.
                 Ok(None) => {
                     self.diagnostics.push(Diagnostic::new(
-                        node.region(),
+                        child.region(),
                         DiagnosticPayload::CantInfer,
                     ));
+                    uninferred_child = true;
                 }
                 Ok(Some(typ)) => {
                     let width = match &typ {
@@ -222,7 +227,7 @@ impl Typing {
                         Type::Word(w) => *w,
                         Type::Usual(_symbol_id, _args) => {
                             if !typ.is_mono() {
-                                diagnostics.push(Diagnostic::new(
+                                self.diagnostics.push(Diagnostic::new(
                                     node.region(),
                                     diagnostics::Todo {
                                         message: "Generic type in word(...) is not supported yet".into(),
@@ -234,12 +239,13 @@ impl Typing {
                             }
                         }
                         Type::Param(_) | Type::Clock => {
-                            diagnostics.push(Diagnostic::new(
+                            self.diagnostics.push(Diagnostic::new(
                                 node.region(),
                                 diagnostics::Todo {
                                     message: format!("Invalid type in word(...): {typ:?}").into(),
                                 },
                             ));
+                            uninferred_child = true;
                             0
                         }
                     };

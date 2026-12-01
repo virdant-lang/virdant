@@ -1,0 +1,4 @@
+kind = "check"
+expect = "error"
+description = "word_cant_infer: a widthless argument to word(...) reports CantInfer once and does not cascade a WrongType error from the partial width."
+filecheck = "src/word_cant_infer.vir"
