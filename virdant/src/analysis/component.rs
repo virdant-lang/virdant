@@ -2291,7 +2291,12 @@ fn collect_references(
 ) {
     for stmt in stmts {
         match stmt.payload() {
-            AstNodePayload::Driver(_driver) => {
+            // An `initial` statement is walked exactly like a driver:
+            // its target is a driver target, and its RHS is an
+            // expression whose component references count as uses (so
+            // a signal read only by an `initial` is not reported
+            // unused).
+            AstNodePayload::Driver(..) | AstNodePayload::InitialDriver => {
                 // Record the driver target.
                 let parsing = stmt.parsing;
                 if let Some(target) = stmt.target() {
