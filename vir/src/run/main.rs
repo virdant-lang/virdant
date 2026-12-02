@@ -46,6 +46,10 @@ fn command() -> clap::Command {
         .arg(Arg::new("cycles").long("cycles").num_args(1)
             .value_parser(value_parser!(u64))
             .help("Stop after this many emulated clock cycles (exit code 124)"))
+        .arg(Arg::new("seed").long("seed").num_args(1)
+            .value_name("N")
+            .value_parser(value_parser!(u64))
+            .help("Seed for uninitialized registers/ports (reproducible run)"))
         .arg(Arg::new("baud").long("baud").num_args(1)
             .value_name("BAUD")
             .value_parser(value_parser!(u64))
@@ -66,6 +70,7 @@ fn main() {
     let trace = matches.get_one::<String>("trace").cloned();
     let flash = matches.get_one::<PathBuf>("flash").cloned();
     let cycles = matches.get_one::<u64>("cycles").copied();
+    let seed = matches.get_one::<u64>("seed").copied();
     let baud = matches.get_one::<u64>("baud").copied();
     let memory_args = matches.get_many::<String>("memory")
         .map(|values| values.cloned().collect::<Vec<_>>())
@@ -81,10 +86,11 @@ fn main() {
         &baud,
         &memory_args,
         matches.get_flag("verbose"),
+        seed,
     );
 }
 
-fn run(location: &ProjectLocation, trace: &Option<String>, fps_no_cap: bool, fps: bool, flash: &Option<PathBuf>, cycles: &Option<u64>, baud: &Option<u64>, memory_args: &[String], verbose: bool) {
+fn run(location: &ProjectLocation, trace: &Option<String>, fps_no_cap: bool, fps: bool, flash: &Option<PathBuf>, cycles: &Option<u64>, baud: &Option<u64>, memory_args: &[String], verbose: bool, seed: Option<u64>) {
     let cwd = location.resolve_project_dir();
     let manifest = project_manifest_or_exit(&cwd);
     let Some(top_name) = read_prog_key_from(&manifest, "top") else {
@@ -191,6 +197,7 @@ fn run(location: &ProjectLocation, trace: &Option<String>, fps_no_cap: bool, fps
             fps: fps,
             verbose,
             memory_images,
+            seed,
         },
     );
     std::process::exit(exit_code);

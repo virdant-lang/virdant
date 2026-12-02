@@ -34,12 +34,18 @@ pub enum InitStrategy {
     /// Pseudorandom bit patterns (seeded from the wall clock).
     #[default]
     Random,
+    /// Pseudorandom bit patterns from an explicit seed: two runs with
+    /// the same seed see the same uninitialized values, so simulations
+    /// are reproducible.
+    Seeded(u64),
 }
 
 impl InitStrategy {
     pub(super) fn value(&self, typ_id: TypeId, width: Width, rng: &mut u64) -> Value {
         match self {
-            InitStrategy::Random => Value::new(typ_id, BitPat::random(width, rng)),
+            InitStrategy::Random | InitStrategy::Seeded(_) => {
+                Value::new(typ_id, BitPat::random(width, rng))
+            }
         }
     }
 }

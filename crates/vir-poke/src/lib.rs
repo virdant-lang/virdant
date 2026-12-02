@@ -95,6 +95,10 @@ pub struct Session {
     pub sim: Sim,
     /// The top module's symbol, kept for `restart`.
     pub top: SymbolId,
+    /// The init strategy every `Sim` of this session starts from: the
+    /// `--seed` value (reproducible), or the default wall-clock seed.
+    /// `restart` and `top` re-apply it so a session stays reproducible.
+    pub init_strategy: InitStrategy,
     /// The current module as segments under `top` (empty = the top).
     pub cwd: Vec<String>,
     /// The previously peeked value (`it`).
@@ -900,11 +904,11 @@ impl Session {
         self.break_flag.take()
     }
 
-    /// `restart`: a fresh `Sim` (fresh `InitStrategy`, `initial`
+    /// `restart`: a fresh `Sim` (same `InitStrategy`, `initial`
     /// statements re-run).  Registered watches/breaks do not survive a
     /// restart.
     pub fn restart(&mut self) {
-        self.sim = Sim::new(&self.db, self.top, InitStrategy::Random, &Default::default());
+        self.sim = Sim::new(&self.db, self.top, self.init_strategy, &Default::default());
         self.break_flag.set(None);
         self.it = None;
         // A VCD trace was attached to the old `Sim` (its watchers died
@@ -957,7 +961,7 @@ impl Session {
             }
         };
         self.top = new_top.id;
-        self.sim = Sim::new(&self.db, new_top.id, InitStrategy::Random, &Default::default());
+        self.sim = Sim::new(&self.db, new_top.id, self.init_strategy, &Default::default());
         self.cwd.clear();
         self.it = None;
         self.break_flag.set(None);

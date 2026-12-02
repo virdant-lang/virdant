@@ -41,6 +41,10 @@ fn command() -> clap::Command {
         .arg(clap::Arg::new("file").value_name("SCRIPT").num_args(0..=1)
             .value_parser(value_parser!(String))
             .help("Script to run standalone as an assertion test"))
+        .arg(clap::Arg::new("seed").long("seed").num_args(1)
+            .value_name("N")
+            .value_parser(value_parser!(u64))
+            .help("Seed for uninitialized registers/ports (reproducible session)"))
         .arg(clap::Arg::new("repl").long("repl").short('r')
             .num_args(0)
             .requires("file")
@@ -74,6 +78,7 @@ fn main() {
     let script = matches.get_one::<String>("script").cloned();
     let repl_flag = matches.get_flag("repl");
     let format_json = matches.get_flag("format_json");
+    let seed = matches.get_one::<u64>("seed").copied();
 
     // Forms:
     //   vir poke                  — REPL
@@ -114,7 +119,7 @@ fn main() {
         }
     };
 
-    let code = run(&location, top, preload, standalone, format_json);
+    let code = run(&location, top, preload, standalone, format_json, seed);
     std::process::exit(code);
 }
 
@@ -131,6 +136,7 @@ pub fn run(
     preload: Option<String>,
     standalone: Option<String>,
     format_json: bool,
+    seed: Option<u64>,
 ) -> i32 {
     if preload.is_some() && standalone.is_some() {
         eprintln!("error: cannot both preload and run a script standalone");
@@ -224,11 +230,13 @@ pub fn run(
         return 1;
     }
 
-    let sim = Sim::new(&db, top_symbol.id(), InitStrategy::Random, &Default::default());
+    let init_strategy = seed.map_or(Default::default(), InitStrategy::Seeded);
+    let sim = Sim::new(&db, top_symbol.id(), init_strategy, &Default::default());
     let mut session = Session {
         db,
         sim,
         top: top_symbol.id(),
+        init_strategy,
         cwd: Vec::new(),
         it: None,
         break_flag: Rc::new(Cell::new(None)),

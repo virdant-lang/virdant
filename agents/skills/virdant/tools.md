@@ -92,6 +92,9 @@ pub mod Top for virt::Virt {
 - Flags (typical invocations in tests):
   - `--cycles <N>` — upper bound on simulated cycles; the sim stops at the
     limit. **Always pass this when running non-interactively.**
+  - `--seed <N>` — seed for the uninitialized registers/ports' random
+    bit patterns; the same seed reproduces the same run (default: a
+    wall-clock seed, different every run).
   - `--trace [<FILE>]` — VCD waveform, written to the named file (default
     `trace.vcd`); view with Surfer/GTKWave.
   - `-v` / `--verbose` — extra simulation detail (flash activity, etc.).
@@ -115,6 +118,7 @@ pub mod Top for virt::Virt {
 ```console
 $ vir run --cycles 1000
 $ vir run --fps-no-cap --trace
+$ vir run --cycles 1000 --seed 42   # reproducible
 $ test -f trace.vcd
 ```
 
@@ -131,6 +135,9 @@ $ test -f trace.vcd
     tests use.
 - `-C <dir>` / `-F <files>` after the subcommand; `-F` lets a script target
   loose `.vir` files.
+- `--seed <N>` — seed for the uninitialized registers/ports' random bit
+  patterns; the same seed reproduces the same session, `restart` and `top`
+  included (default: a wall-clock seed, different every run).
 - REPL commands (type `help`; TAB completes commands and signal paths):
 
 ```text

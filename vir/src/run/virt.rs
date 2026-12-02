@@ -46,7 +46,7 @@ use virdant::analysis::elaboration::SignalId;
 use virdant::analysis::memory_image::MemoryImageOverrides;
 use virdant::analysis::symbols::SymbolId;
 use virdant::db::Db;
-use virdant::sim::{Clock, Sim, Value};
+use virdant::sim::{Clock, InitStrategy, Sim, Value};
 
 use crate::vga::VgaMonitor;
 
@@ -87,6 +87,9 @@ pub struct VirtOptions {
     /// The design must clock its UART bits at `clock_hz / baud` cycles
     /// per bit in both directions.
     pub baud: u64,
+    /// `--seed N`: the pseudorandom init seed.  `None` seeds from the
+    /// wall clock; a fixed seed makes the run reproducible.
+    pub seed: Option<u64>,
 }
 
 const FLASH_SIZE: u64 = 1 << 24; // 16 MiB
@@ -122,7 +125,8 @@ struct VgaPorts {
 /// Run the `virt::Virt` or `virt::VirtVga` board for the elaborated
 /// design rooted at `top`.  Returns the process exit code.
 pub fn run(db: &Db, top: SymbolId, clock_hz: u64, board: VirtBoard, opts: VirtOptions) -> i32 {
-    let mut sim = Sim::new(db, top, Default::default(), &opts.memory_images);
+    let init_strategy = opts.seed.map_or(Default::default(), InitStrategy::Seeded);
+    let mut sim = Sim::new(db, top, init_strategy, &opts.memory_images);
     virdant::sim::builtins::attach(&mut sim, db, opts.verbose);
 
     let port = |sim: &Sim, name: &str| -> SignalId {

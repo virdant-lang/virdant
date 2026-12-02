@@ -61,7 +61,10 @@ impl State {
         memory_images: &[Option<crate::sim::circuit::MemoryCircuit>],
     ) -> State {
         let n_components = elaboration.components().len();
-        let mut rng: u64 = initial_seed();
+        let mut rng: u64 = match strategy {
+            InitStrategy::Random => initial_seed(),
+            InitStrategy::Seeded(seed) => *seed,
+        };
         let mut vals: Vec<Value> = Vec::with_capacity(n_components);
         let mut set_vals: Vec<Option<Value>> = vec![None; n_components];
         let mut memories: Vec<Option<MemoryState>> = vec![None; n_components];
@@ -237,8 +240,8 @@ impl State {
     }
 }
 
-/// A seed for the random init strategy, derived from the wall clock so
-/// two runs see different uninitialized values.  When no wall clock is
+/// A seed for the wall-clock-derived `InitStrategy::Random`, so two
+/// runs see different uninitialized values.  When no wall clock is
 /// available (e.g. wasm), fall back to a fixed constant.
 fn initial_seed() -> u64 {
     cfg_if_time_seed()
