@@ -6,6 +6,7 @@
 //! phase (`queries/check.rs`); the simulator and the Verilog backend
 //! load images best-effort on top of it.
 
+use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
@@ -98,6 +99,44 @@ impl MemoryImage {
             MemoryImageSource::Inline(_) => None,
         }
     }
+}
+
+/// Out-of-band memory-image bytes supplied by an embedder, keyed by
+/// the image path as written in the `@image`/`@image_hex` annotation.
+/// wasm has no filesystem, so a web embedder (the virdant.org sim)
+/// fetches image files itself and installs them here for one sim
+/// build; see `set_provided_images`.
+pub type ProvidedImages = BTreeMap<PathBuf, BString>;
+
+thread_local! {
+    static PROVIDED_IMAGES: RefCell<Option<ProvidedImages>> = const { RefCell::new(None) };
+}
+
+/// Replace the set of out-of-band image bytes (see
+/// [`ProvidedImages`]).  Consumed by the next sim build; embedders
+/// should `clear_provided_images` when the build's scope ends, so a
+/// stale image never answers a later build.
+pub fn set_provided_images(images: ProvidedImages) {
+    PROVIDED_IMAGES.with(|slot| *slot.borrow_mut() = Some(images));
+}
+
+/// Drop the out-of-band image set (see [`set_provided_images`]).
+pub fn clear_provided_images() {
+    PROVIDED_IMAGES.with(|slot| *slot.borrow_mut() = None);
+}
+
+/// The out-of-band bytes for a file-backed image (see
+/// [`set_provided_images`]): `None` when no set is installed or the
+/// image's path is not in it.  The check phase never consults this —
+/// an embedder clears the set before checking, so image-content
+/// validation only covers the images the embedder itself guarantees.
+pub fn provided_bytes(image: &MemoryImage) -> Option<BString> {
+    let path = image.file_path()?;
+    PROVIDED_IMAGES.with(|slot| {
+        slot.borrow()
+            .as_ref()
+            .and_then(|images| images.get(path).cloned())
+    })
 }
 
 /// The `@image`/`@image_hex`/`@image_inline` annotation of a memory

@@ -818,9 +818,14 @@ fn load_memory_image(
             None => return vec![],
         },
     };
-    let bytes: Vec<u8> = match image.bytes() {
-        Ok(bytes) => bytes.into(),
-        Err(_) => return vec![],
+    // Out-of-band embedder-provided bytes first (the wasm sim has no
+    // filesystem to read `@image` files from), then the file itself.
+    let bytes: Vec<u8> = match memory_image::provided_bytes(image) {
+        Some(bytes) => bytes.into(),
+        None => match image.bytes() {
+            Ok(bytes) => bytes.into(),
+            Err(_) => return vec![],
+        },
     };
     let width = match elem_typ {
         Type::Word(width) => *width,
