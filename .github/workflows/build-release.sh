@@ -40,13 +40,19 @@ build_one() {
 
   # --- toolchain ---
   # One build produces the `vir` dispatcher and all the standalone binaries,
-  # mirroring `make install`.
-  $CARGO build --release --target "$host" -p vir
+  # mirroring `make install`. Note this must be `--workspace`, not `-p vir`:
+  # some `vir-*` binaries live in their own crates (e.g. vir-poke and
+  # vir-value in crates/), and the `vir` dispatcher discovers `vir-*`
+  # executables on $PATH, so a missing binary breaks that subcommand.
+  $CARGO build --release --target "$host" --workspace
   tc_stage="$(mktemp -d)"
   tc_dir="virdant-$VER-$host"
   mkdir -p "$tc_stage/$tc_dir/bin" "$tc_stage/$tc_dir/lib"
-  cp "target/$host/release/vir"        "$tc_stage/$tc_dir/bin/"
-  cp "target/$host/release/vir-"*      "$tc_stage/$tc_dir/bin/"
+  # `-executable` skips Cargo's dep-info sidecars (e.g. vir-run.d),
+  # matching what `make install` copies.
+  cp "target/$host/release/vir"                         "$tc_stage/$tc_dir/bin/"
+  find "target/$host/release" -maxdepth 1 -type f -executable -name 'vir-*' \
+    -exec cp {} "$tc_stage/$tc_dir/bin/" \;
   cp -r lib/*                           "$tc_stage/$tc_dir/lib/" 2>/dev/null || true
   tar -C "$tc_stage" -czf "release-assets/$tc_dir.tar.gz" "$tc_dir"
   rm -rf "$tc_stage"
