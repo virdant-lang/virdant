@@ -7,6 +7,8 @@
 use bstr::{BStr, BString};
 use bstr::ByteSlice as _;
 
+use indexmap::IndexSet;
+
 use crate::diagnostics::{self, Diagnostic};
 use crate::package::PackageId;
 use crate::common::source::{LineCol, Region, Source, SourceOffset, Span};
@@ -56,7 +58,9 @@ pub struct Parsing {
 /// in one linear pass, and frozen into a `Parsing`.
 pub(super) struct ParseState {
     source: Source,
-    strings: Vec<BString>,
+    /// Interned strings, in first-seen order. Doubles as the string
+    /// table (`Parsing::strings`) and the O(1) dedup index.
+    strings: IndexSet<BString>,
     payloads: Vec<AstNodePayload>,
     num_children: Vec<u16>,
     errors: Vec<AstNodeId>,
@@ -426,7 +430,7 @@ pub fn parse(source: &Source) -> Parsing {
 
     let parsing = Parsing {
         source: source.clone(),
-        strings: state.strings,
+        strings: state.strings.into_iter().collect(),
         payloads: state.payloads,
         spans,
         span_table,
@@ -446,7 +450,7 @@ impl ParseState {
     fn new(source: &Source) -> ParseState {
         ParseState {
             source: source.clone(),
-            strings: vec![],
+            strings: IndexSet::new(),
             payloads: vec![],
             num_children: vec![],
             errors: vec![],
@@ -493,20 +497,17 @@ impl ParseState {
     }
 
     fn intern(&mut self, ll: SourceOffset, rr: SourceOffset) -> InternedString {
-        let text = self.text_between(ll, rr).to_owned();
+        let text = self.text_between(ll, rr);
         let package = self.package();
-        if let Some(string_id) = self.strings.iter().position(|string| string == &text) {
-            InternedString {
-                package,
-                id: string_id,
-            }
-        } else {
-            let string_id = self.strings.len();
-            self.strings.push(text);
-            InternedString {
-                package,
-                id: string_id,
-            }
+        // `get_index_of` borrows the source slice directly, so no
+        // allocation happens on a hit.
+        let string_id = match self.strings.get_index_of(text) {
+            Some(string_id) => string_id,
+            None => self.strings.insert_full(text.to_owned()).0,
+        };
+        InternedString {
+            package,
+            id: string_id,
         }
     }
 
@@ -518,7 +519,8 @@ impl ParseState {
 
     fn string(&self, s: InternedString) -> &BStr {
         assert_eq!(self.package(), s.package);
-        BStr::new(&self.strings[s.id])
+        let string = self.strings.get_index(s.id).unwrap();
+        BStr::new(string)
     }
 }
 
