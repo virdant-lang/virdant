@@ -19,12 +19,26 @@ lalrpop_util::lalrpop_mod!(grammar, "/syntax/virdant.rs");
 
 pub type ParseError = lalrpop_util::ErrorRecovery<SourceOffset, Token, TokenError>;
 
+/// A handle to a span recorded during parsing. Grammar actions only see
+/// raw byte offsets (`@L`/`@R`): `record_span` stores the offset pair
+/// and hands back this id. Payloads (`Ident::span`, `Socket::name_span`)
+/// hold a `SpanId` until asked — `Parsing::span` resolves it against the
+/// converted table. No line-col conversion happens during the parse;
+/// all recorded offsets are converted in one linear sweep at the end.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SpanId(u32);
+
 #[derive(Debug)]
 pub struct Parsing {
     pub(super) source: Source,
     pub(super) strings: Vec<BString>,
     pub(super) payloads: Vec<AstNodePayload>,
+    /// Node spans, resolved to line-cols by the end-of-parse pass.
     pub(super) spans: Vec<Span>,
+    /// Line-col spans for every `SpanId` recorded during the parse.
+    /// Payloads (`Ident::span`, `Socket::name_span`) hold `SpanId`s and
+    /// resolve through here at query time via `Parsing::span`.
+    pub(super) span_table: Vec<Span>,
     pub(super) parents: Vec<AstNodeId>,
     pub(super) num_children: Vec<u16>,
     pub(super) errors: Vec<AstNodeId>,
@@ -33,6 +47,29 @@ pub struct Parsing {
     pub(super) tab_diagnostics: Vec<Diagnostic>,
     pub(super) indentation_diagnostics: Vec<Diagnostic>,
     pub(super) trailing_space_diagnostics: Vec<Diagnostic>,
+}
+
+/// Everything the LALRPOP grammar actions write while parsing. This is
+/// parse-local state, owned by `parse` as a local: spans are recorded
+/// as raw byte offsets (`span_ranges`/`node_span_ids`) and the whole
+/// struct is consumed at the end of the parse, converted to line-cols
+/// in one linear pass, and frozen into a `Parsing`.
+pub(super) struct ParseState {
+    source: Source,
+    strings: Vec<BString>,
+    payloads: Vec<AstNodePayload>,
+    num_children: Vec<u16>,
+    errors: Vec<AstNodeId>,
+    error_data: Vec<ParseError>,
+    docstring_diagnostics: Vec<Diagnostic>,
+    tab_diagnostics: Vec<Diagnostic>,
+    indentation_diagnostics: Vec<Diagnostic>,
+    trailing_space_diagnostics: Vec<Diagnostic>,
+    /// Per-node span handle, in node order.
+    node_span_ids: Vec<SpanId>,
+    /// Raw (start, end) byte offsets for every span recorded during the
+    /// parse — node spans and payload spans alike. Indexed by `SpanId`.
+    span_ranges: Vec<(SourceOffset, SourceOffset)>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
@@ -69,28 +106,44 @@ fn test_parse() {
 }
 
 pub fn parse(source: &Source) -> Parsing {
-    let mut parsing = Parsing::new(source);
+    let mut state = ParseState::new(source);
+
+    // Regions for the pre-scan diagnostics are built directly from the
+    // line/column the scan is already tracking — no offset→linecol
+    // conversion here. (Those conversions happen once, at the end of
+    // the parse, for the spans recorded by the grammar.)
+    let linecol_region = |line_no: usize, start_col: usize, end_col: usize| -> Region {
+        Region::new(
+            source.package(),
+            Span::new(LineCol::new(line_no, start_col), LineCol::new(line_no, end_col)),
+        )
+    };
 
     // Tabs are skipped by the lexer (see `token.rs`) so a stray tab cannot
     // cascade into parse errors. Scan the raw source and flag each line
     // containing a tab, pointing at its first tab.
     let mut line_has_tab = false;
-    for (i, byte) in source.text().iter().enumerate() {
+    let (mut tab_line, mut tab_col) = (1usize, 1usize);
+    for (_i, byte) in source.text().iter().enumerate() {
         if *byte == b'\t' {
             if !line_has_tab {
                 line_has_tab = true;
-                let start = SourceOffset(i as u32);
-                let region = source.to_region(start, start + 1);
+                let region = linecol_region(tab_line, tab_col, tab_col + 1);
                 let diagnostic = Diagnostic::new(
                     region,
                     diagnostics::FormattingError {
                         message: "Tabs are not allowed in Virdant. Use 4 spaces instead.".into(),
                     },
                 );
-                parsing.tab_diagnostics.push(diagnostic);
+                state.tab_diagnostics.push(diagnostic);
             }
-        } else if *byte == b'\n' {
+        }
+        if *byte == b'\n' {
             line_has_tab = false;
+            tab_line += 1;
+            tab_col = 1;
+        } else {
+            tab_col += 1;
         }
     }
 
@@ -115,14 +168,14 @@ pub fn parse(source: &Source) -> Parsing {
     // a token all simply end it. The one violation is a blank line
     // separating two `//!` lines: it is flagged once the second `//!`
     // line appears, blamed on the blank.
-    let mut line_start: u32 = 0;
-    // Open `//>` doc block: (column, last doc line start, last doc line end).
-    let mut item_block: Option<(u32, u32, u32)> = None;
+    let mut line_no: usize = 1;
+    // Open `//>` doc block: (column, line number, end column).
+    let mut item_block: Option<(usize, usize, usize)> = None;
     // Open `//!` package doc run.
     let mut package_open = false;
     // Blank line seen since the last `//!` line, pending: an error iff
     // another `//!` line follows.
-    let mut package_blank: Option<(u32, u32)> = None;
+    let mut package_blank: Option<(usize, usize)> = None;
     for raw_line in source.text().split_str(b"\n") {
         let line = if raw_line.last() == Some(&b'\r') {
             &raw_line[..raw_line.len() - 1]
@@ -136,16 +189,14 @@ pub fn parse(source: &Source) -> Parsing {
         let blank = spaces == line.len();
         let comment = !blank && line.len() >= spaces + 2 && &line[spaces..spaces + 2] == b"//";
         if !blank && !comment && spaces % 4 != 0 {
-            let start = SourceOffset(line_start);
-            let end = SourceOffset(line_start + spaces as u32);
-            let region = source.to_region(start, end);
+            let region = linecol_region(line_no, 1, spaces + 1);
             let diagnostic = Diagnostic::new(
                 region,
                 diagnostics::FormattingError {
                     message: "Line must be indented by a multiple of 4 spaces".into(),
                 },
             );
-            parsing.indentation_diagnostics.push(diagnostic);
+            state.indentation_diagnostics.push(diagnostic);
         }
 
         // Trailing spaces are a warning. Flag each line ending in spaces,
@@ -155,16 +206,14 @@ pub fn parse(source: &Source) -> Parsing {
             trailing += 1;
         }
         if trailing > 0 {
-            let start = SourceOffset(line_start + (line.len() - trailing) as u32);
-            let end = SourceOffset(line_start + line.len() as u32);
-            let region = source.to_region(start, end);
+            let region = linecol_region(line_no, line.len() - trailing + 1, line.len() + 1);
             let diagnostic = Diagnostic::new(
                 region,
                 diagnostics::FormattingError {
                     message: "Line should not end with trailing space".into(),
                 },
             );
-            parsing.trailing_space_diagnostics.push(diagnostic);
+            state.trailing_space_diagnostics.push(diagnostic);
         }
 
         // A doccomment line (`//>` or `//!`) with text after the marker but
@@ -178,9 +227,7 @@ pub fn parse(source: &Source) -> Parsing {
             0
         };
         if marker_len > 0 && rest.len() > marker_len && rest[marker_len] != b' ' {
-            let start = SourceOffset(line_start + spaces as u32);
-            let end = SourceOffset(line_start + line.len() as u32);
-            let region = source.to_region(start, end);
+            let region = linecol_region(line_no, spaces + 1, line.len() + 1);
             let diagnostic = Diagnostic::new(
                 region,
                 diagnostics::FormattingError {
@@ -190,7 +237,7 @@ pub fn parse(source: &Source) -> Parsing {
                     ).into(),
                 },
             );
-            parsing.docstring_diagnostics.push(diagnostic);
+            state.docstring_diagnostics.push(diagnostic);
         }
 
         // Doc-comment block layout checks. A line whose leading whitespace
@@ -212,21 +259,18 @@ pub fn parse(source: &Source) -> Parsing {
             } else {
                 None
             };
-            let line_end = line_start + line.len() as u32;
-            let line_region = source.to_region(SourceOffset(line_start), SourceOffset(line_end));
+            let line_region = linecol_region(line_no, 1, line.len() + 1);
             match doc_marker {
                 Some(b'!') => {
                     if spaces != 0 {
-                        let start = SourceOffset(line_start);
-                        let end = SourceOffset(line_start + spaces as u32);
-                        let region = source.to_region(start, end);
+                        let region = linecol_region(line_no, 1, spaces + 1);
                         let diagnostic = Diagnostic::new(
                             region,
                             diagnostics::FormattingError {
                                 message: "//! must be in column 1".into(),
                             },
                         );
-                        parsing.docstring_diagnostics.push(diagnostic);
+                        state.docstring_diagnostics.push(diagnostic);
                     } else if item_block.is_some() {
                         let diagnostic = Diagnostic::new(
                             line_region,
@@ -234,17 +278,17 @@ pub fn parse(source: &Source) -> Parsing {
                                 message: "Docstring block mixes //! and //>".into(),
                             },
                         );
-                        parsing.docstring_diagnostics.push(diagnostic);
+                        state.docstring_diagnostics.push(diagnostic);
                     } else {
-                        if let Some((start, end)) = package_blank.take() {
-                            let region = source.to_region(SourceOffset(start), SourceOffset(end));
+                        if let Some((blank_line_no, blank_end_col)) = package_blank.take() {
+                            let region = linecol_region(blank_line_no, 1, blank_end_col);
                             let diagnostic = Diagnostic::new(
                                 region,
                                 diagnostics::FormattingError {
                                     message: "Blank line inside docstring block".into(),
                                 },
                             );
-                            parsing.docstring_diagnostics.push(diagnostic);
+                            state.docstring_diagnostics.push(diagnostic);
                         }
                         package_open = true;
                     }
@@ -256,19 +300,19 @@ pub fn parse(source: &Source) -> Parsing {
                     package_blank = None;
                     match item_block {
                         None => {
-                            item_block = Some((spaces as u32, line_start, line_end));
+                            item_block = Some((spaces, line_no, line.len() + 1));
                         }
                         Some((col, _, _)) => {
-                            if spaces as u32 != col {
+                            if spaces != col {
                                 let diagnostic = Diagnostic::new(
                                     line_region,
                                     diagnostics::FormattingError {
                                         message: "Docstring line does not line up with its docstring block".into(),
                                     },
                                 );
-                                parsing.docstring_diagnostics.push(diagnostic);
+                                state.docstring_diagnostics.push(diagnostic);
                             } else {
-                                item_block = Some((col, line_start, line_end));
+                                item_block = Some((col, line_no, line.len() + 1));
                             }
                         }
                     }
@@ -277,7 +321,7 @@ pub fn parse(source: &Source) -> Parsing {
                     if blank {
                         if package_open {
                             package_open = false;
-                            package_blank = Some((line_start, line_end));
+                            package_blank = Some((line_no, line.len() + 1));
                         }
                         if item_block.is_some() {
                             let diagnostic = Diagnostic::new(
@@ -286,7 +330,7 @@ pub fn parse(source: &Source) -> Parsing {
                                     message: "Blank line inside docstring block".into(),
                                 },
                             );
-                            parsing.docstring_diagnostics.push(diagnostic);
+                            state.docstring_diagnostics.push(diagnostic);
                         }
                     } else if comment {
                         // A regular comment is inert for the `//!` state:
@@ -298,20 +342,20 @@ pub fn parse(source: &Source) -> Parsing {
                                     message: "Expected docstring line or code in same column, got comment".into(),
                                 },
                             );
-                            parsing.docstring_diagnostics.push(diagnostic);
+                            state.docstring_diagnostics.push(diagnostic);
                         }
                     } else {
                         package_open = false;
                         package_blank = None;
                         if let Some((col, _, _)) = item_block.take() {
-                            if spaces as u32 != col {
+                            if spaces != col {
                                 let diagnostic = Diagnostic::new(
                                     line_region,
                                     diagnostics::FormattingError {
                                         message: "Docstring block must be followed by a token in the same column".into(),
                                     },
                                 );
-                                parsing.docstring_diagnostics.push(diagnostic);
+                                state.docstring_diagnostics.push(diagnostic);
                             }
                         }
                     }
@@ -319,58 +363,91 @@ pub fn parse(source: &Source) -> Parsing {
                 _ => {}
             }
         }
-        line_start += raw_line.len() as u32 + 1;
+        line_no += 1;
     }
 
     // An item doc block still open at end of file was never terminated.
-    if let Some((_, start, end)) = item_block {
-        let region = source.to_region(SourceOffset(start), SourceOffset(end));
+    if let Some((_, eof_line_no, eof_end_col)) = item_block {
+        let region = linecol_region(eof_line_no, 1, eof_end_col);
         let diagnostic = Diagnostic::new(
             region,
             diagnostics::FormattingError {
                 message: "Docstring block must be followed by a token in the same column".into(),
             },
         );
-        parsing.docstring_diagnostics.push(diagnostic);
+        state.docstring_diagnostics.push(diagnostic);
     }
 
     let parser = PackageParser::new();
     let text = source.text();
     let tokens = tokenize(BStr::new(&text));
 
-    parser.parse(&mut parsing, tokens).unwrap();
+    parser.parse(&mut state, tokens).unwrap();
 
     // Fix parents
+    let mut parents: Vec<AstNodeId> = (0..state.payloads.len())
+        .map(|i| AstNodeId(i.try_into().unwrap()))
+        .collect();
     {
-        let _root_id = AstNodeId(u16::try_from(parsing.payloads.len()).unwrap() - 1);
-        parsing.parents = (0..parsing.payloads.len())
-            .map(|i| AstNodeId(i.try_into().unwrap()))
-            .collect();
-        let mut stack: Vec<AstNodeId> = Vec::with_capacity(parsing.payloads.len());
-        for i in 0..parsing.payloads.len() {
+        let mut stack: Vec<AstNodeId> = Vec::with_capacity(state.payloads.len());
+        for i in 0..state.payloads.len() {
             let ast_node_id = AstNodeId(i.try_into().unwrap());
 
-            let num_children = parsing.num_children[i];
+            let num_children = state.num_children[i];
             for _ in 0..num_children {
                 let child_ast_node_id = stack.pop().unwrap();
-                parsing.parents[child_ast_node_id.index()] = ast_node_id;
+                parents[child_ast_node_id.index()] = ast_node_id;
             }
 
             stack.push(ast_node_id);
         }
     }
 
+    // Convert every recorded span offset to line-cols in one linear
+    // pass. All spans recorded during the parse (nodes and payload
+    // spans alike) live in `state.span_ranges` as raw byte offsets;
+    // `to_linecols` counting-sorts them and sweeps the text once, so
+    // conversion is O(text + spans) instead of rescanning the text
+    // per span (which made parsing quadratic in file size).
+    let mut offsets = Vec::with_capacity(2 * state.span_ranges.len());
+    for (ll, rr) in &state.span_ranges {
+        offsets.push(*ll);
+        offsets.push(*rr);
+    }
+    let linecols = source.to_linecols(offsets);
+    let span_table: Vec<Span> = (0..state.span_ranges.len())
+        .map(|i| Span::new(linecols[2 * i], linecols[2 * i + 1]))
+        .collect();
+    let spans: Vec<Span> = state
+        .node_span_ids
+        .iter()
+        .map(|span_id| span_table[span_id.0 as usize])
+        .collect();
+
+    let parsing = Parsing {
+        source: source.clone(),
+        strings: state.strings,
+        payloads: state.payloads,
+        spans,
+        span_table,
+        parents,
+        num_children: state.num_children,
+        errors: state.errors,
+        error_data: state.error_data,
+        docstring_diagnostics: state.docstring_diagnostics,
+        tab_diagnostics: state.tab_diagnostics,
+        indentation_diagnostics: state.indentation_diagnostics,
+        trailing_space_diagnostics: state.trailing_space_diagnostics,
+    };
     parsing
 }
 
-impl Parsing {
-    pub fn new(source: &Source) -> Parsing {
-        Parsing {
+impl ParseState {
+    fn new(source: &Source) -> ParseState {
+        ParseState {
             source: source.clone(),
             strings: vec![],
             payloads: vec![],
-            spans: vec![],
-            parents: vec![],
             num_children: vec![],
             errors: vec![],
             error_data: vec![],
@@ -378,40 +455,45 @@ impl Parsing {
             tab_diagnostics: vec![],
             indentation_diagnostics: vec![],
             trailing_space_diagnostics: vec![],
+            node_span_ids: vec![],
+            span_ranges: vec![],
         }
     }
 
-    pub fn package(&self) -> PackageId {
+    fn package(&self) -> PackageId {
         self.source.package()
     }
 
-    pub(super) fn add_node(&mut self, payload: AstNodePayload, span: Span, num_children: u16) -> AstNodeId {
+    fn add_node(&mut self, payload: AstNodePayload, span_id: SpanId, num_children: u16) -> AstNodeId {
         let ast_node_id = AstNodeId(self.payloads.len().try_into().unwrap());
         self.payloads.push(payload);
-        self.spans.push(span);
+        self.node_span_ids.push(span_id);
         self.num_children.push(num_children);
         ast_node_id
     }
 
-    pub(super) fn add_error_node(&mut self, span: Span, error: ParseError) -> AstNodeId {
+    fn add_error_node(&mut self, span_id: SpanId, error: ParseError) -> AstNodeId {
         let payload = AstNodePayload::Error;
         let ast_node_id = AstNodeId(self.payloads.len().try_into().unwrap());
         self.payloads.push(payload);
-        self.spans.push(span);
+        self.node_span_ids.push(span_id);
         self.num_children.push(0);
         self.errors.push(ast_node_id);
         self.error_data.push(error);
         ast_node_id
     }
 
-    pub fn span(&mut self, ll: SourceOffset, rr: SourceOffset) -> Span {
-        let start = self.source.to_linecol(ll);
-        let end = self.source.to_linecol(rr);
-        Span::new(start, end)
+    /// Record a span as raw byte offsets — no line-col conversion here.
+    /// Grammar actions call this for every node and payload span; the
+    /// offsets are converted all at once at the end of `parse`.
+    fn record_span(&mut self, ll: SourceOffset, rr: SourceOffset) -> SpanId {
+        let id = SpanId(self.span_ranges.len() as u32);
+        self.span_ranges.push((ll, rr));
+        id
     }
 
-    pub(super) fn intern(&mut self, span: Span) -> InternedString {
-        let text = self.text(span).to_owned();
+    fn intern(&mut self, ll: SourceOffset, rr: SourceOffset) -> InternedString {
+        let text = self.text_between(ll, rr).to_owned();
         let package = self.package();
         if let Some(string_id) = self.strings.iter().position(|string| string == &text) {
             InternedString {
@@ -426,6 +508,29 @@ impl Parsing {
                 id: string_id,
             }
         }
+    }
+
+    /// The source text between two raw byte offsets — usable during the
+    /// parse, before spans are converted to line-cols.
+    fn text_between(&self, ll: SourceOffset, rr: SourceOffset) -> &BStr {
+        BStr::new(&self.source.text()[ll.0 as usize..rr.0 as usize])
+    }
+
+    fn string(&self, s: InternedString) -> &BStr {
+        assert_eq!(self.package(), s.package);
+        BStr::new(&self.strings[s.id])
+    }
+}
+
+impl Parsing {
+    pub fn package(&self) -> PackageId {
+        self.source.package()
+    }
+
+    /// The line-col span for a span recorded during the parse. Only
+    /// meaningful once `parse` has run its conversion pass.
+    pub fn span(&self, id: SpanId) -> Span {
+        self.span_table[id.0 as usize]
     }
 
     pub fn text(&self, span: Span) -> &BStr {

@@ -606,7 +606,7 @@ pub(crate) fn build_component_analysis(builder: &mut Builder, moddef: SymbolId) 
                     id,
                     path: path.clone(),
                     location: stmt.location(),
-                    name_region: Some(Region::new(stmt.package(), component.name.span)),
+                    name_region: Some(Region::new(stmt.package(), stmt.parsing().span(component.name.span))),
                     typ: typ.clone(),
                     flow,
                     kind: Some(component_kind),
@@ -771,7 +771,7 @@ pub(crate) fn build_component_analysis(builder: &mut Builder, moddef: SymbolId) 
                                 // in the submodule; keep the warning
                                 // instance-local by pointing at the
                                 // instance's name in the parent.
-                                name_region: Some(Region::new(stmt.package(), module.name.span)),
+                                name_region: Some(Region::new(stmt.package(), stmt.parsing().span(module.name.span))),
                                 typ,
                                 flow,
                                 kind: Some(component_kind),
@@ -949,7 +949,7 @@ pub(crate) fn build_component_analysis(builder: &mut Builder, moddef: SymbolId) 
                                     // parent.
                                     name_region: Some(Region::new(
                                         stmt.package(),
-                                        module.name.span,
+                                        stmt.parsing().span(module.name.span),
                                     )),
                                     typ,
                                     flow,
@@ -1120,7 +1120,7 @@ pub(crate) fn build_component_analysis(builder: &mut Builder, moddef: SymbolId) 
                         // parent.
                         name_region: Some(Region::new(
                             stmt.package(),
-                            socket.name_span,
+                            stmt.parsing().span(socket.name_span),
                         )),
                         typ,
                         flow,

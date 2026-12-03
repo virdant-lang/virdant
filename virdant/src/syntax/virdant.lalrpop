@@ -1,21 +1,21 @@
 use crate::syntax::ast::{AstNodeId, OnClause};
 use crate::syntax::payload;
 use crate::syntax::payload::AstNodePayload;
-use crate::syntax::parsing::{InternedString, Parsing};
+use crate::syntax::parsing::{InternedString, ParseState};
 use crate::syntax::token::{Token, TokenError};
 
 
 use crate::common::source::SourceOffset;
 use crate::common::{DriverType, ComponentKind, BinOp, ChannelDir, SocketRole, Strength, UnOp};
 
-grammar<'a>(parser: &mut Parsing);
+grammar<'a>(parser: &mut ParseState);
 
 pub Package: AstNodeId = {
     <docstring:DocBang?> <ll:@L> <stmts:PackageStmt*> <rr:@R> => {
         let payload = AstNodePayload::Package(payload::PackagePayload {
             doc_string: docstring,
         });
-        let span = parser.span(ll, rr);
+        let span = parser.record_span(ll, rr);
         let num_children: u16 = stmts.len().try_into().unwrap();
 
         parser.add_node(payload, span, num_children)
@@ -26,7 +26,7 @@ PackageStmt: AstNodeId = {
     <import:PackageImport> => import,
     <item:Item> => item,
     <ll:@L> <error:!> <rr:@R> => {
-        let span = parser.span(ll, rr);
+        let span = parser.record_span(ll, rr);
         parser.add_error_node(span, error)
     },
 }
@@ -34,7 +34,7 @@ PackageStmt: AstNodeId = {
 PackageImport: AstNodeId = {
     <ll:@L> "import" <ident:Ident> <rr:@R> => {
         let payload = AstNodePayload::Import(payload::Import { package: ident.text });
-        let span = parser.span(ll, rr);
+        let span = parser.record_span(ll, rr);
         let num_children = 0;
 
         parser.add_node(payload, span, num_children)
@@ -43,26 +43,26 @@ PackageImport: AstNodeId = {
 
 DocString: InternedString = {
     <ll:@L> <texts:("DocComment")+> <rr:@R> => {
-        let span = parser.span(ll, rr);
+        let span = parser.record_span(ll, rr);
         // Note: a doccomment line with text after the marker but no space
         // is rejected by the source scan in `parse` (syntax/parsing.rs),
         // not here: parser error recovery can swallow a DocComment token
         // without running this action.
-        parser.intern(span)
+        parser.intern(ll, rr)
     },
 }
 
 DocBang: InternedString = {
     <ll:@L> <texts:("DocBang")+> <rr:@R> => {
-        let span = parser.span(ll, rr);
-        parser.intern(span)
+        let span = parser.record_span(ll, rr);
+        parser.intern(ll, rr)
     },
 }
 
 Annotations: AstNodeId = {
     <ll:@L> <annotations:Annotation*> <rr:@R> => {
         let payload = AstNodePayload::Annotations(payload::AnnotationsPayload);
-        let span = parser.span(ll, rr);
+        let span = parser.record_span(ll, rr);
         let num_children: u16 = annotations.len().try_into().unwrap();
 
         parser.add_node(payload, span, num_children)
@@ -72,14 +72,14 @@ Annotations: AstNodeId = {
 Annotation: AstNodeId = {
     <ll:@L> "@" <name:Ident> "(" <args:ArgList?> ")" <rr:@R> => {
         let payload = AstNodePayload::Annotation(payload::AnnotationArg { name: name.text });
-        let span = parser.span(ll, rr);
+        let span = parser.record_span(ll, rr);
         let num_children = args.unwrap_or(0);
 
         parser.add_node(payload, span, num_children)
     },
     <ll:@L> "@" <name:Ident> <rr:@R> => {
         let payload = AstNodePayload::Annotation(payload::AnnotationArg { name: name.text });
-        let span = parser.span(ll, rr);
+        let span = parser.record_span(ll, rr);
         let num_children = 0;
 
         parser.add_node(payload, span, num_children)
@@ -107,7 +107,7 @@ ModDef: AstNodeId = {
             is_pub: pub_.is_some(),
             doc_string: docstring,
         });
-        let span = parser.span(ll, rr);
+        let span = parser.record_span(ll, rr);
         let num_children: u16 = 1u16
             + if for_clause.is_none() { 0u16 } else { 1u16 }
             + if generics.is_none() { 0u16 } else { 1u16 }
@@ -126,7 +126,7 @@ StructDef: AstNodeId = {
         <stmts:StructDefStmt*>
     "}" <rr:@R> => {
         let payload = AstNodePayload::StructDef(payload::StructDef { name: name.text, is_builtin: builtin_.is_some(), is_pub: pub_.is_some(), doc_string: docstring });
-        let span = parser.span(ll, rr);
+        let span = parser.record_span(ll, rr);
         let num_children: u16 = 1u16 + if generics.is_none() { 0u16 } else { 1u16 } + stmts.len() as u16;
 
         parser.add_node(payload, span, num_children)
@@ -143,7 +143,7 @@ PlatformDef: AstNodeId = {
             is_pub: pub_.is_some(),
             doc_string: docstring,
         });
-        let span = parser.span(ll, rr);
+        let span = parser.record_span(ll, rr);
         let num_children: u16 = 1u16 + stmts.len() as u16;
 
         parser.add_node(payload, span, num_children)
@@ -157,7 +157,7 @@ PlatformStmt: AstNodeId = {
 StructDefStmt: AstNodeId = {
     <docstring:DocString?> <annotations:Annotations> <ll:@L> <name:Ident> ":" Type <rr:@R> => {
         let payload = AstNodePayload::Field(payload::Field { name: name.text, doc_string: docstring });
-        let span = parser.span(ll, rr);
+        let span = parser.record_span(ll, rr);
         let num_children: u16 = 1u16 + 1u16;
 
         parser.add_node(payload, span, num_children)
@@ -169,7 +169,7 @@ UnionDef: AstNodeId = {
         <stmts:UnionDefStmt*>
     "}" <rr:@R> => {
         let payload = AstNodePayload::UnionDef(payload::UnionDef { name: name.text, is_builtin: builtin_.is_some(), is_pub: pub_.is_some(), doc_string: docstring });
-        let span = parser.span(ll, rr);
+        let span = parser.record_span(ll, rr);
         let num_children: u16 = 1u16 + if generics.is_none() { 0u16 } else { 1u16 } + stmts.len() as u16;
 
         parser.add_node(payload, span, num_children)
@@ -179,7 +179,7 @@ UnionDef: AstNodeId = {
 UnionDefStmt: AstNodeId = {
     <docstring:DocString?> <annotations:Annotations> <ll:@L> <name:Ident> <paramlist:ParamList?> <rr:@R> => {
         let payload = AstNodePayload::Ctor(payload::Ctor { name: name.text, doc_string: docstring });
-        let span = parser.span(ll, rr);
+        let span = parser.record_span(ll, rr);
         let num_children = 1u16 + paramlist.unwrap_or(0);
 
         parser.add_node(payload, span, num_children)
@@ -198,7 +198,7 @@ Params: u16 = {
 Param: AstNodeId = {
     <docstring:DocString?> <annotations:Annotations> <ll:@L> <name:Ident> ":" Type <rr:@R> => {
         let payload = AstNodePayload::Param(payload::Param { name: name.text, doc_string: docstring });
-        let span = parser.span(ll, rr);
+        let span = parser.record_span(ll, rr);
         let num_children: u16 = 1u16 + 1u16;
 
         parser.add_node(payload, span, num_children)
@@ -208,7 +208,7 @@ Param: AstNodeId = {
 GenericsParams: AstNodeId = {
     <ll:@L> "[" <args:GenericsArgList> "]" <rr:@R> => {
         let payload = AstNodePayload::GenericsParams(payload::GenericsParams { });
-        let span = parser.span(ll, rr);
+        let span = parser.record_span(ll, rr);
         let num_children: u16 = args.try_into().unwrap();
 
         parser.add_node(payload, span, num_children)
@@ -222,7 +222,7 @@ GenericsArgList: usize = {
 GenericsArg: AstNodeId = {
     <ll:@L> <n: Nat> <rr:@R> => {
         let payload = AstNodePayload::GenericsNat(payload::GenericsNat { value: n } );
-        let span = parser.span(ll, rr);
+        let span = parser.record_span(ll, rr);
         let num_children = 0;
 
         parser.add_node(payload, span, num_children)
@@ -236,7 +236,7 @@ GenericsArg: AstNodeId = {
 Generics: AstNodeId = {
     <ll:@L> "[" <params:KindParamList> "]" <rr:@R> => {
         let payload = AstNodePayload::Generics;
-        let span = parser.span(ll, rr);
+        let span = parser.record_span(ll, rr);
         let num_children: u16 = params.try_into().unwrap();
 
         parser.add_node(payload, span, num_children)
@@ -252,7 +252,7 @@ KindParamList: usize = {
 KindParam: AstNodeId = {
     <ll:@L> <name:Ident> ":" <kind:Kind> <rr:@R> => {
         let payload = AstNodePayload::KindParam(payload::KindParam { name: name.text });
-        let span = parser.span(ll, rr);
+        let span = parser.record_span(ll, rr);
         let num_children = 1;
 
         parser.add_node(payload, span, num_children)
@@ -264,7 +264,7 @@ EnumDef: AstNodeId = {
         <stmts:EnumDefStmt*>
     "}" <rr:@R> => {
         let payload = AstNodePayload::EnumDef(payload::EnumDef { name: name.text, is_builtin: builtin_.is_some(), is_pub: pub_.is_some(), doc_string: docstring });
-        let span = parser.span(ll, rr);
+        let span = parser.record_span(ll, rr);
         let num_children: u16 = 1u16 + if generics.is_none() { 0u16 } else { 1u16 } + stmts.len() as u16;
 
         parser.add_node(payload, span, num_children)
@@ -278,21 +278,21 @@ EnumDef: AstNodeId = {
 EnumDefStmt: AstNodeId = {
     <docstring:DocString?> <annotations:Annotations> <ll:@L> <name:Ident> "=" <expr:Expr> <rr:@R> => {
         let payload = AstNodePayload::Enumerant(payload::Enumerant { name: name.text, doc_string: docstring });
-        let span = parser.span(ll, rr);
+        let span = parser.record_span(ll, rr);
         let num_children: u16 = 1u16 + 1u16;
 
         parser.add_node(payload, span, num_children)
     },
     <docstring:DocString?> <annotations:Annotations> <ll:@L> <name:Ident> <paramlist:ParamList?> <rr:@R> => {
         let payload = AstNodePayload::Enumerant(payload::Enumerant { name: name.text, doc_string: docstring });
-        let span = parser.span(ll, rr);
+        let span = parser.record_span(ll, rr);
         let num_children = 1u16 + paramlist.unwrap_or(0);
 
         parser.add_node(payload, span, num_children)
     },
     <docstring:DocString?> <annotations:Annotations> <ll:@L> <name:Ident> <paramlist:ParamList> "=" <expr:Expr> <rr:@R> => {
         let payload = AstNodePayload::Enumerant(payload::Enumerant { name: name.text, doc_string: docstring });
-        let span = parser.span(ll, rr);
+        let span = parser.record_span(ll, rr);
         let num_children = 1u16 + paramlist + 1u16;
 
         parser.add_node(payload, span, num_children)
@@ -303,7 +303,7 @@ BuiltinDef: AstNodeId = {
     <docstring:DocString?> <annotations:Annotations> <ll:@L> <pub_:"pub"?> "builtin" "type" <name:Ident> <generics:Generics?> "{"
     "}" <rr:@R> => {
         let payload = AstNodePayload::BuiltinDef(payload::BuiltinDef { name: name.text, is_pub: pub_.is_some(), doc_string: docstring });
-        let span = parser.span(ll, rr);
+        let span = parser.record_span(ll, rr);
         let num_children: u16 = 1u16 + if generics.is_some() { 1u16 } else { 0u16 };
 
         parser.add_node(payload, span, num_children)
@@ -315,7 +315,7 @@ SocketDef: AstNodeId = {
         <stmts:SocketDefStmt*>
     "}" <rr:@R> => {
         let payload = AstNodePayload::SocketDef(payload::SocketDef { name: name.text, is_builtin: builtin_.is_some(), is_pub: pub_.is_some(), doc_string: docstring });
-        let span = parser.span(ll, rr);
+        let span = parser.record_span(ll, rr);
         let num_children: u16 = 1u16 + if generics.is_none() { 0u16 } else { 1u16 } + stmts.len() as u16;
 
         parser.add_node(payload, span, num_children)
@@ -330,7 +330,7 @@ SocketDefStmt: AstNodeId = {
             None => (None, false),
         };
         let payload = AstNodePayload::Channel(payload::Channel { name, dir: ChannelDir::Outgoing, doc_string: docstring, is_async });
-        let span = parser.span(ll, rr);
+        let span = parser.record_span(ll, rr);
         let num_children: u16 = 1u16 + 1u16 + if on.is_none() { 0u16 } else { 1u16 } + if dependson_list.is_none() { 0u16 } else { 1u16 };
 
         parser.add_node(payload, span, num_children)
@@ -342,7 +342,7 @@ SocketDefStmt: AstNodeId = {
             None => (None, false),
         };
         let payload = AstNodePayload::Channel(payload::Channel { name, dir: ChannelDir::Incoming, doc_string: docstring, is_async });
-        let span = parser.span(ll, rr);
+        let span = parser.record_span(ll, rr);
         let num_children: u16 = 1u16 + 1u16 + if on.is_none() { 0u16 } else { 1u16 } + if dependson_list.is_none() { 0u16 } else { 1u16 };
 
         parser.add_node(payload, span, num_children)
@@ -354,7 +354,7 @@ SocketDefStmt: AstNodeId = {
 DependsonList: AstNodeId = {
     <ll:@L> "dependson" <paths:DependsonPathList> <rr:@R> => {
         let payload = AstNodePayload::DependsonList;
-        let span = parser.span(ll, rr);
+        let span = parser.record_span(ll, rr);
         let num_children: u16 = paths.try_into().unwrap();
 
         parser.add_node(payload, span, num_children)
@@ -375,7 +375,7 @@ ModDefStmtCore: AstNodeId = {
     <unused_:ModDefStmtUnused> => unused_,
     <initial:ModDefStmtInitial> => initial,
     <ll:@L> <error:!> <rr:@R> => {
-        let span = parser.span(ll, rr);
+        let span = parser.record_span(ll, rr);
         parser.add_error_node(span, error)
     },
 }
@@ -390,28 +390,28 @@ ModDefStmt: AstNodeId = {
 Let: AstNodeId = {
     <ll:@L> "let" <bindings:LetBindingList> <body:ArmBlock> <rr:@R> => {
         let payload = AstNodePayload::Let;
-        let span = parser.span(ll, rr);
+        let span = parser.record_span(ll, rr);
         let num_children = (bindings.len() as u16) + 1;
 
         parser.add_node(payload, span, num_children)
     },
     <ll:@L> "let" <bindings:LetBindingList> "=>" <body:Expr> <rr:@R> => {
         let payload = AstNodePayload::Let;
-        let span = parser.span(ll, rr);
+        let span = parser.record_span(ll, rr);
         let num_children = (bindings.len() as u16) + 1;
 
         parser.add_node(payload, span, num_children)
     },
     <ll:@L> "let" <bindings:LetBindingList> <body:If> <rr:@R> => {
         let payload = AstNodePayload::Let;
-        let span = parser.span(ll, rr);
+        let span = parser.record_span(ll, rr);
         let num_children = (bindings.len() as u16) + 1;
 
         parser.add_node(payload, span, num_children)
     },
     <ll:@L> "let" <bindings:LetBindingList> <body:Match> <rr:@R> => {
         let payload = AstNodePayload::Let;
-        let span = parser.span(ll, rr);
+        let span = parser.record_span(ll, rr);
         let num_children = (bindings.len() as u16) + 1;
 
         parser.add_node(payload, span, num_children)
@@ -429,14 +429,14 @@ LetBindingList: Vec<AstNodeId> = {
 LetBinding: AstNodeId = {
     <ll:@L> <name:Ident> ":" <typ:Type> "=" <expr:Expr> <rr:@R> => {
         let payload = AstNodePayload::LetBinding(payload::LetBinding { name: name.text });
-        let span = parser.span(ll, rr);
+        let span = parser.record_span(ll, rr);
         let num_children = 2;
 
         parser.add_node(payload, span, num_children)
     },
     <ll:@L> <name:Ident> "=" <expr:Expr> <rr:@R> => {
         let payload = AstNodePayload::LetBinding(payload::LetBinding { name: name.text });
-        let span = parser.span(ll, rr);
+        let span = parser.record_span(ll, rr);
         let num_children = 1;
 
         parser.add_node(payload, span, num_children)
@@ -456,7 +456,7 @@ ModDefStmtComponent: AstNodeId = {
             doc_string: docstring,
             is_async,
         });
-        let span = parser.span(ll, rr);
+        let span = parser.record_span(ll, rr);
         let num_children: u16 = 1u16 + 1u16 + if on.is_none() { 0u16 } else { 1u16 } + if dependson_list.is_none() { 0u16 } else { 1u16 } + if default.is_none() { 0u16 } else { 1u16 } + if it.is_none() { 0u16 } else { 1u16 };
 
         parser.add_node(payload, span, num_children)
@@ -496,7 +496,7 @@ ModDefStmtMemory: AstNodeId = {
             doc_string: docstring,
             is_async,
         });
-        let span = parser.span(ll, rr);
+        let span = parser.record_span(ll, rr);
         let num_children: u16 = 1u16 + 1u16 + 1u16 + if on.is_none() { 0u16 } else { 1u16 } + if it.is_none() { 0u16 } else { 1u16 };
 
         parser.add_node(payload, span, num_children)
@@ -506,7 +506,7 @@ ModDefStmtMemory: AstNodeId = {
 DefaultClause: AstNodeId = {
     <ll:@L> "default" <expr:Expr> <rr:@R> => {
         let payload = AstNodePayload::DefaultClause;
-        let span = parser.span(ll, rr);
+        let span = parser.record_span(ll, rr);
         let num_children: u16 = 1;
 
         parser.add_node(payload, span, num_children)
@@ -519,7 +519,7 @@ ModDefStmtDriver: AstNodeId = {
             driver_type: DriverType::Continuous,
             strength: Strength::Strong,
         });
-        let span = parser.span(ll, rr);
+        let span = parser.record_span(ll, rr);
         let num_children = 2;
 
         parser.add_node(payload, span, num_children)
@@ -529,7 +529,7 @@ ModDefStmtDriver: AstNodeId = {
             driver_type: DriverType::Latched,
             strength: Strength::Strong,
         });
-        let span = parser.span(ll, rr);
+        let span = parser.record_span(ll, rr);
         let num_children = 2;
 
         parser.add_node(payload, span, num_children)
@@ -539,7 +539,7 @@ ModDefStmtDriver: AstNodeId = {
             driver_type: DriverType::Continuous,
             strength: Strength::Strong,
         });
-        let span = parser.span(ll, rr);
+        let span = parser.record_span(ll, rr);
         let num_children = 2;
 
         parser.add_node(payload, span, num_children)
@@ -549,21 +549,21 @@ ModDefStmtDriver: AstNodeId = {
             driver_type: DriverType::Continuous,
             strength: Strength::Weak,
         });
-        let span = parser.span(ll, rr);
+        let span = parser.record_span(ll, rr);
         let num_children = 2;
 
         parser.add_node(payload, span, num_children)
     },
     <ll:@L> <lhs:Path> "#=#" <rhs:Path> <rr:@R> => {
         let payload = AstNodePayload::BidirectionalDriver;
-        let span = parser.span(ll, rr);
+        let span = parser.record_span(ll, rr);
         let num_children = 2;
 
         parser.add_node(payload, span, num_children)
     },
     <ll:@L> <lhs:Path> ":=:" <rhs:Path> <rr:@R> => {
         let payload = AstNodePayload::BidirectionalDriver;
-        let span = parser.span(ll, rr);
+        let span = parser.record_span(ll, rr);
         let num_children = 2;
 
         parser.add_node(payload, span, num_children)
@@ -589,7 +589,7 @@ ModDefStmtIndexedDriver: AstNodeId = {
             strength: Strength::Strong,
             index: payload::IndexedDriverIndex::Dyn,
         });
-        let span = parser.span(ll, rr);
+        let span = parser.record_span(ll, rr);
         let num_children = 3;
 
         parser.add_node(payload, span, num_children)
@@ -600,7 +600,7 @@ ModDefStmtIndexedDriver: AstNodeId = {
             strength: Strength::Strong,
             index: payload::IndexedDriverIndex::Dyn,
         });
-        let span = parser.span(ll, rr);
+        let span = parser.record_span(ll, rr);
         let num_children = 3;
 
         parser.add_node(payload, span, num_children)
@@ -615,7 +615,7 @@ ModDefStmtIndexedDriver: AstNodeId = {
             strength: Strength::Strong,
             index: payload::IndexedDriverIndex::Const(index),
         });
-        let span = parser.span(ll, rr);
+        let span = parser.record_span(ll, rr);
         let num_children = 2;
 
         parser.add_node(payload, span, num_children)
@@ -630,7 +630,7 @@ ModDefStmtIndexedDriver: AstNodeId = {
             strength: Strength::Strong,
             index: payload::IndexedDriverIndex::Const(index),
         });
-        let span = parser.span(ll, rr);
+        let span = parser.record_span(ll, rr);
         let num_children = 2;
 
         parser.add_node(payload, span, num_children)
@@ -640,7 +640,7 @@ ModDefStmtIndexedDriver: AstNodeId = {
 ModDefStmtInstance: AstNodeId = {
     <docstring:DocString?> <annotations:Annotations> <ll:@L> "mod" <name:Ident> "of" <ofness:Ofness> <args:GenericsParams?> <it:ItBlock?> <rr:@R> => {
         let payload = AstNodePayload::Submodule(payload::Submodule { name, doc_string: docstring });
-        let span = parser.span(ll, rr);
+        let span = parser.record_span(ll, rr);
         let num_children: u16 = 1u16 + 1u16
             + if args.is_none() { 0u16 } else { 1u16 }
             + if it.is_none() { 0u16 } else { 1u16 };
@@ -652,7 +652,7 @@ ModDefStmtInstance: AstNodeId = {
 ItBlock: AstNodeId = {
     <ll:@L> <block: ModDefStmtBlock> <rr:@R> => {
         let payload = AstNodePayload::It;
-        let span = parser.span(ll, rr);
+        let span = parser.record_span(ll, rr);
         let num_children: u16 = 1;
 
         parser.add_node(payload, span, num_children)
@@ -674,7 +674,7 @@ ServerKw: () = {
 ModDefStmtSocket: AstNodeId = {
     <docstring:DocString?> <annotations:Annotations> <ll:@L> ClientKw "socket" <name:Ident> "of" <ofness:Ofness> <args:GenericsParams?> <it:ItBlock?> <where_:WhereClause?> <rr:@R> => {
         let payload = AstNodePayload::Socket(payload::Socket { name: name.text, name_span: name.span, role: SocketRole::Client, doc_string: docstring });
-        let span = parser.span(ll, rr);
+        let span = parser.record_span(ll, rr);
         let num_children: u16 = 1u16 + 1u16
             + if args.is_none() { 0u16 } else { 1u16 }
             + if it.is_none() { 0u16 } else { 1u16 }
@@ -684,7 +684,7 @@ ModDefStmtSocket: AstNodeId = {
     },
     <docstring:DocString?> <annotations:Annotations> <ll:@L> ServerKw "socket" <name:Ident> "of" <ofness:Ofness> <args:GenericsParams?> <it:ItBlock?> <where_:WhereClause?> <rr:@R> => {
         let payload = AstNodePayload::Socket(payload::Socket { name: name.text, name_span: name.span, role: SocketRole::Server, doc_string: docstring });
-        let span = parser.span(ll, rr);
+        let span = parser.record_span(ll, rr);
         let num_children: u16 = 1u16 + 1u16
             + if args.is_none() { 0u16 } else { 1u16 }
             + if it.is_none() { 0u16 } else { 1u16 }
@@ -697,7 +697,7 @@ ModDefStmtSocket: AstNodeId = {
     // unambiguous (`where` starts a clause, `{` starts a block).
     <docstring:DocString?> <annotations:Annotations> <ll:@L> ClientKw "socket" <name:Ident> "of" <ofness:Ofness> <args:GenericsParams?> <where_:WhereClause> <it:ItBlock> <rr:@R> => {
         let payload = AstNodePayload::Socket(payload::Socket { name: name.text, name_span: name.span, role: SocketRole::Client, doc_string: docstring });
-        let span = parser.span(ll, rr);
+        let span = parser.record_span(ll, rr);
         let num_children: u16 = 1u16 + 1u16
             + if args.is_none() { 0u16 } else { 1u16 }
             + 1u16
@@ -707,7 +707,7 @@ ModDefStmtSocket: AstNodeId = {
     },
     <docstring:DocString?> <annotations:Annotations> <ll:@L> ServerKw "socket" <name:Ident> "of" <ofness:Ofness> <args:GenericsParams?> <where_:WhereClause> <it:ItBlock> <rr:@R> => {
         let payload = AstNodePayload::Socket(payload::Socket { name: name.text, name_span: name.span, role: SocketRole::Server, doc_string: docstring });
-        let span = parser.span(ll, rr);
+        let span = parser.record_span(ll, rr);
         let num_children: u16 = 1u16 + 1u16
             + if args.is_none() { 0u16 } else { 1u16 }
             + 1u16
@@ -729,7 +729,7 @@ ModDefStmtSocket: AstNodeId = {
 WhereClause: AstNodeId = {
     <ll:@L> <items:WhereClauseList> <rr:@R> => {
         let payload = AstNodePayload::WhereClause;
-        let span = parser.span(ll, rr);
+        let span = parser.record_span(ll, rr);
         let num_children: u16 = items.try_into().unwrap();
 
         parser.add_node(payload, span, num_children)
@@ -745,7 +745,7 @@ WhereClauseList: usize = {
 WhereClauseItem: AstNodeId = {
     <ll:@L> <carrier:Path> <list:DependsonList> <rr:@R> => {
         let payload = AstNodePayload::WhereClauseItem;
-        let span = parser.span(ll, rr);
+        let span = parser.record_span(ll, rr);
         let num_children = 2;
 
         parser.add_node(payload, span, num_children)
@@ -755,7 +755,7 @@ WhereClauseItem: AstNodeId = {
 If: AstNodeId = {
     <ll:@L> "if" "{" <arms:IfArm*> "}" <rr:@R> => {
         let payload = AstNodePayload::If;
-        let span = parser.span(ll, rr);
+        let span = parser.record_span(ll, rr);
         let num_children = arms.into_iter().sum::<u16>();
 
         parser.add_node(payload, span, num_children)
@@ -778,7 +778,7 @@ IfArm: u16 = {
 Match: AstNodeId = {
     <ll:@L> "match" Expr "{" <arms:MatchArm*> "}" <rr:@R> => {
         let payload = AstNodePayload::Match;
-        let span = parser.span(ll, rr);
+        let span = parser.record_span(ll, rr);
         let num_children = 1 + arms.into_iter().sum::<u16>();
 
         parser.add_node(payload, span, num_children)
@@ -801,7 +801,7 @@ MatchArm: u16 = {
 ModDefStmtUnused: AstNodeId = {
     <ll:@L> "unused" <path:Path> <rr:@R> => {
         let payload = AstNodePayload::ModDefStmtUnused;
-        let span = parser.span(ll, rr);
+        let span = parser.record_span(ll, rr);
         let num_children = 1;
 
         parser.add_node(payload, span, num_children)
@@ -811,7 +811,7 @@ ModDefStmtUnused: AstNodeId = {
 ModDefStmtInitial: AstNodeId = {
     <ll:@L> "initial" <lhs:Path> "<=" <rhs:Expr> <rr:@R> => {
         let payload = AstNodePayload::InitialDriver;
-        let span = parser.span(ll, rr);
+        let span = parser.record_span(ll, rr);
         let num_children = 2;
 
         parser.add_node(payload, span, num_children)
@@ -822,7 +822,7 @@ ModDefStmtBlock: AstNodeId = {
     <ll:@L> "{" <stmts:ModDefStmt*> "}" <rr:@R> => {
         let num_children = u16::try_from(stmts.len()).unwrap();
         let payload = AstNodePayload::ModDefStmtBlock;
-        let span = parser.span(ll, rr);
+        let span = parser.record_span(ll, rr);
 
         parser.add_node(payload, span, num_children)
     },
@@ -843,7 +843,7 @@ MemoryBlock: AstNodeId = {
     <ll:@L> "{" <stmts:MemoryBlockStmt*> "}" <rr:@R> => {
         let num_children = u16::try_from(stmts.len()).unwrap();
         let payload = AstNodePayload::ModDefStmtBlock;
-        let span = parser.span(ll, rr);
+        let span = parser.record_span(ll, rr);
 
         parser.add_node(payload, span, num_children)
     },
@@ -859,7 +859,7 @@ MemoryBlockStmt: AstNodeId = {
     <l:Let> => l,
     <r:ModDefStmtOnRegion> => r,
     <ll:@L> <error:!> <rr:@R> => {
-        let span = parser.span(ll, rr);
+        let span = parser.record_span(ll, rr);
         parser.add_error_node(span, error)
     },
 }
@@ -871,7 +871,7 @@ MemoryBlockStmt: AstNodeId = {
 ModDefStmtOnRegion: AstNodeId = {
     <ll:@L> "on" <clock:Expr> <block:ModDefStmtBlock> <rr:@R> => {
         let payload = AstNodePayload::OnRegion;
-        let span = parser.span(ll, rr);
+        let span = parser.record_span(ll, rr);
         let num_children = 2;
 
         parser.add_node(payload, span, num_children)
@@ -881,7 +881,7 @@ ModDefStmtOnRegion: AstNodeId = {
 Kind: AstNodeId = {
     <ll:@L> <name:Ident> <rr:@R> => {
         let payload = AstNodePayload::Kind(payload::Kind { name: name.text } );
-        let span = parser.span(ll, rr);
+        let span = parser.record_span(ll, rr);
         let num_children = 0;
 
         parser.add_node(payload, span, num_children)
@@ -892,7 +892,7 @@ Type: AstNodeId = {
     <ll:@L> <ofness:Ofness> <generics:GenericsParams?> <rr:@R> => {
         let num_generics = if generics.is_some() { 1 } else { 0 };
         let payload = AstNodePayload::Type(payload::Type { num_generics } );
-        let span = parser.span(ll, rr);
+        let span = parser.record_span(ll, rr);
         let num_children = 1 + num_generics;
 
         parser.add_node(payload, span, num_children)
@@ -911,13 +911,13 @@ ArmBlock: AstNodeId = {
     <ll:@L> "{" <stmts:ModDefStmt*> "}" <rr:@R> => {
         let num_children = u16::try_from(stmts.len()).unwrap();
         let payload = AstNodePayload::ArmBlock;
-        let span = parser.span(ll, rr);
+        let span = parser.record_span(ll, rr);
 
         parser.add_node(payload, span, num_children)
     },
     <ll:@L> "{" <e:ArmBlockExpr> "}" <rr:@R> => {
         let payload = AstNodePayload::ArmBlock;
-        let span = parser.span(ll, rr);
+        let span = parser.record_span(ll, rr);
         let num_children = 1;
 
         parser.add_node(payload, span, num_children)
@@ -943,7 +943,7 @@ ArmBlock: AstNodeId = {
 ArmBlockExpr: AstNodeId = {
     <ll:@L> <lhs:ArmBlockExpr> <op:BinOpLogical> <rhs:ArmBlockCompare> <rr:@R> => {
         let payload = AstNodePayload::ExprBinOp(payload::ExprBinOp { op });
-        let span = parser.span(ll, rr);
+        let span = parser.record_span(ll, rr);
         let num_children = 2;
 
         parser.add_node(payload, span, num_children)
@@ -954,7 +954,7 @@ ArmBlockExpr: AstNodeId = {
 ArmBlockCompare: AstNodeId = {
     <ll:@L> <lhs:ArmBlockCompare> <op:BinOpCompareNoLe> <rhs:ExprBinOpAdditive> <rr:@R> => {
         let payload = AstNodePayload::ExprBinOp(payload::ExprBinOp { op });
-        let span = parser.span(ll, rr);
+        let span = parser.record_span(ll, rr);
         let num_children = 2;
 
         parser.add_node(payload, span, num_children)
@@ -965,7 +965,7 @@ ArmBlockCompare: AstNodeId = {
 ArmBlockAdditive: AstNodeId = {
     <ll:@L> <lhs:ArmBlockAdditive> <op:BinOpAdditive> <rhs:ExprUnOp> <rr:@R> => {
         let payload = AstNodePayload::ExprBinOp(payload::ExprBinOp { op });
-        let span = parser.span(ll, rr);
+        let span = parser.record_span(ll, rr);
         let num_children = 2;
 
         parser.add_node(payload, span, num_children)
@@ -981,7 +981,7 @@ ArmBlockUnOp: AstNodeId = {
 ArmBlockAscription: AstNodeId = {
     <ll:@L> <e:ArmBlockPrimary> ":" <typ:Type> <rr:@R> => {
         let payload = AstNodePayload::ExprAs;
-        let span = parser.span(ll, rr);
+        let span = parser.record_span(ll, rr);
         let num_children = 2;
 
         parser.add_node(payload, span, num_children)
@@ -1004,7 +1004,7 @@ ArmBlockAtom: AstNodeId = {
     <e:ExprAtomOther> => e,
     <ll:@L> <e:ExprAtomPath> "->" <field:Ident> <rr:@R> => {
         let payload = AstNodePayload::ExprField(payload::ExprField { field: field.text });
-        let span = parser.span(ll, rr);
+        let span = parser.record_span(ll, rr);
         let num_children = 1;
 
         parser.add_node(payload, span, num_children)
@@ -1022,49 +1022,49 @@ BinOpCompareNoLe: BinOp = {
 Pat: () = {
     <ll:@L> "#" <name:Ident> <rr:@R> => {
         let payload = AstNodePayload::PatEnumerant(payload::PatEnumerant { name: name.text });
-        let span = parser.span(ll, rr);
+        let span = parser.record_span(ll, rr);
         let num_children = 0;
 
         parser.add_node(payload, span, num_children);
     },
     <ll:@L> "@" <name:Ident> <rr:@R> => {
         let payload = AstNodePayload::PatCtor(payload::PatCtor { name: name.text });
-        let span = parser.span(ll, rr);
+        let span = parser.record_span(ll, rr);
         let num_children = 0;
 
         parser.add_node(payload, span, num_children);
     },
     <ll:@L> "@" <name:Ident> "(" <args: PatList> ")" <rr:@R> => {
         let payload = AstNodePayload::PatCtor(payload::PatCtor { name: name.text });
-        let span = parser.span(ll, rr);
+        let span = parser.record_span(ll, rr);
         let num_children = args;
 
         parser.add_node(payload, span, num_children);
     },
     <ll:@L> <lit:WordLit> <rr:@R> => {
         let payload = AstNodePayload::PatWordLit(payload::PatWordLit { literal: lit });
-        let span = parser.span(ll, rr);
+        let span = parser.record_span(ll, rr);
         let num_children = 0;
 
         parser.add_node(payload, span, num_children);
     },
     <ll:@L> <lit:BitLit> <rr:@R> => {
         let payload = AstNodePayload::PatBitLit(payload::PatBitLit { literal: lit });
-        let span = parser.span(ll, rr);
+        let span = parser.record_span(ll, rr);
         let num_children = 0;
 
         parser.add_node(payload, span, num_children);
     },
     <ll:@L> <name:Ident> <rr:@R> => {
         let payload = AstNodePayload::PatIdent(payload::PatIdent { name: name.text });
-        let span = parser.span(ll, rr);
+        let span = parser.record_span(ll, rr);
         let num_children = 0;
 
         parser.add_node(payload, span, num_children);
     },
     <ll:@L> "?" <rr:@R> => {
         let payload = AstNodePayload::PatDontcare;
-        let span = parser.span(ll, rr);
+        let span = parser.record_span(ll, rr);
         let num_children = 0;
 
         parser.add_node(payload, span, num_children);
@@ -1080,7 +1080,7 @@ PatList: u16 = {
 ExprStruct: AstNodeId = {
     <ll:@L> "$" "{" <assigns:AssignList> "}" <rr:@R> => {
         let payload = AstNodePayload::ExprStruct;
-        let span = parser.span(ll, rr);
+        let span = parser.record_span(ll, rr);
         let num_children = assigns;
 
         parser.add_node(payload, span, num_children)
@@ -1098,7 +1098,7 @@ AssignList: u16 = {
 Assign: AstNodeId = {
     <ll:@L> <name:Ident> "=" Expr <rr:@R> => {
         let payload = AstNodePayload::Assign(payload::Assign { name: name.text });
-        let span = parser.span(ll, rr);
+        let span = parser.record_span(ll, rr);
         let num_children = 1;
 
         parser.add_node(payload, span, num_children)
@@ -1114,7 +1114,7 @@ BinOpLogical: BinOp = {
 ExprBinOpLogical: AstNodeId = {
     <ll:@L> <lhs:ExprBinOpLogical> <op:BinOpLogical> <rhs:ExprBinOpCompare> <rr:@R> => {
         let payload = AstNodePayload::ExprBinOp(payload::ExprBinOp { op });
-        let span = parser.span(ll, rr);
+        let span = parser.record_span(ll, rr);
         let num_children = 2;
 
         parser.add_node(payload, span, num_children)
@@ -1134,7 +1134,7 @@ BinOpCompare: BinOp = {
 ExprBinOpCompare: AstNodeId = {
     <ll:@L> <lhs:ExprBinOpCompare> <op:BinOpCompare> <rhs:ExprBinOpAdditive> <rr:@R>=> {
         let payload = AstNodePayload::ExprBinOp(payload::ExprBinOp { op });
-        let span = parser.span(ll, rr);
+        let span = parser.record_span(ll, rr);
         let num_children = 2;
 
         parser.add_node(payload, span, num_children)
@@ -1155,7 +1155,7 @@ BinOpAdditive: BinOp = {
 ExprBinOpAdditive: AstNodeId = {
     <ll:@L> <lhs:ExprBinOpAdditive> <op:BinOpAdditive> <rhs:ExprUnOp> <rr:@R> => {
         let payload = AstNodePayload::ExprBinOp(payload::ExprBinOp { op });
-        let span = parser.span(ll, rr);
+        let span = parser.record_span(ll, rr);
         let num_children = 2;
 
         parser.add_node(payload, span, num_children)
@@ -1177,14 +1177,14 @@ ExprUnOp: AstNodeId = {
 ExprUnOpPrefix: AstNodeId = {
     <ll:@L> <op:UnOp> <rhs:ExprUnOp> <rr:@R> => {
         let payload = AstNodePayload::ExprUnOp(payload::ExprUnOp { op });
-        let span = parser.span(ll, rr);
+        let span = parser.record_span(ll, rr);
         let num_children = 1;
 
         parser.add_node(payload, span, num_children)
     },
     <ll:@L> "tap" <path:Path> <rr:@R> => {
         let payload = AstNodePayload::ExprTap;
-        let span = parser.span(ll, rr);
+        let span = parser.record_span(ll, rr);
         let num_children = 1;
 
         parser.add_node(payload, span, num_children)
@@ -1194,7 +1194,7 @@ ExprUnOpPrefix: AstNodeId = {
 ExprAscription: AstNodeId = {
     <ll:@L> <e:ExprPrimary> ":" <typ:Type> <rr:@R> => {
         let payload = AstNodePayload::ExprAs;
-        let span = parser.span(ll, rr);
+        let span = parser.record_span(ll, rr);
         let num_children = 2;
 
         parser.add_node(payload, span, num_children)
@@ -1210,42 +1210,42 @@ ExprPrimary: AstNodeId = ExprPrimaryWith<ExprAtom>;
 ExprPrimaryWith<Atom>: AstNodeId = {
     <ll:@L> <ofness:Ofness> "(" <args:ArgList?> ")" <rr:@R> => {
         let payload = AstNodePayload::ExprFn;
-        let span = parser.span(ll, rr);
+        let span = parser.record_span(ll, rr);
         let num_children = 1 + args.unwrap_or(0);
 
         parser.add_node(payload, span, num_children)
     },
     <ll:@L> <e:ExprPrimaryWith<Atom>> "->" <field:Ident> <rr:@R> => {
         let payload = AstNodePayload::ExprField(payload::ExprField { field: field.text });
-        let span = parser.span(ll, rr);
+        let span = parser.record_span(ll, rr);
         let num_children = 1;
 
         parser.add_node(payload, span, num_children)
     },
     <ll:@L> <e:ExprPrimaryWith<Atom>> "[" "dyn" <idx:Expr> "]" <rr:@R> => {
         let payload = AstNodePayload::ExprIndexDyn;
-        let span = parser.span(ll, rr);
+        let span = parser.record_span(ll, rr);
         let num_children = 2;
 
         parser.add_node(payload, span, num_children)
     },
     <ll:@L> <e:ExprPrimaryWith<Atom>> "[" <index:Index> "]" <rr:@R> => {
         let payload = AstNodePayload::ExprIndex(payload::ExprIndex { index });
-        let span = parser.span(ll, rr);
+        let span = parser.record_span(ll, rr);
         let num_children = 1;
 
         parser.add_node(payload, span, num_children)
     },
     <ll:@L> <e:ExprPrimaryWith<Atom>> "[" <index_hi:Index> ".." <index_lo:Index> "]" <rr:@R> => {
         let payload = AstNodePayload::ExprIndexRange(payload::ExprIndexRange { index_hi, index_lo });
-        let span = parser.span(ll, rr);
+        let span = parser.record_span(ll, rr);
         let num_children = 1;
 
         parser.add_node(payload, span, num_children)
     },
     <ll:@L> "@" <ctor:Ident> "(" <args:ArgList?> ")" <rr:@R> => {
         let payload = AstNodePayload::ExprCtor(payload::ExprCtor { ctor: ctor.text });
-        let span = parser.span(ll, rr);
+        let span = parser.record_span(ll, rr);
         let num_children = args.unwrap_or(0);
 
         parser.add_node(payload, span, num_children)
@@ -1263,7 +1263,7 @@ ExprAtom: AstNodeId = {
 ExprAtomPath: AstNodeId = {
     <ll:@L> <path:Path> <rr:@R> => {
         let payload = AstNodePayload::ExprReference;
-        let span = parser.span(ll, rr);
+        let span = parser.record_span(ll, rr);
         let num_children = 1;
 
         parser.add_node(payload, span, num_children)
@@ -1273,58 +1273,58 @@ ExprAtomPath: AstNodeId = {
 ExprAtomOther: AstNodeId = {
     <ll:@L> <lit:WordLit> <rr:@R> => {
         let payload = AstNodePayload::ExprWordLit(payload::ExprWordLit { literal: lit });
-        let span = parser.span(ll, rr);
+        let span = parser.record_span(ll, rr);
         let num_children = 0;
 
         parser.add_node(payload, span, num_children)
     },
     <ll:@L> <lit:BitLit> <rr:@R> => {
         let payload = AstNodePayload::ExprBitLit(payload::ExprBitLit { literal: lit });
-        let span = parser.span(ll, rr);
+        let span = parser.record_span(ll, rr);
         let num_children = 0;
 
         parser.add_node(payload, span, num_children)
     },
     <ll:@L> "Str" <rr:@R> => {
-        let span = parser.span(ll, rr);
-        let literal = parser.intern(span);
+        let span = parser.record_span(ll, rr);
+        let literal = parser.intern(ll, rr);
         let payload = AstNodePayload::ExprStrLit(payload::ExprStrLit { literal, });
-        let span = parser.span(ll, rr);
+        let span = parser.record_span(ll, rr);
         let num_children = 0;
 
         parser.add_node(payload, span, num_children)
     },
     <ll:@L> "#" <enumerant:Ident> <rr:@R> => {
         let payload = AstNodePayload::ExprEnumerant(payload::ExprEnumerant { enumerant: enumerant.text });
-        let span = parser.span(ll, rr);
+        let span = parser.record_span(ll, rr);
         let num_children = 0;
 
         parser.add_node(payload, span, num_children)
     },
     <ll:@L> "@" <ctor:Ident> <rr:@R> => {
         let payload = AstNodePayload::ExprCtor(payload::ExprCtor { ctor: ctor.text });
-        let span = parser.span(ll, rr);
+        let span = parser.record_span(ll, rr);
         let num_children = 0;
 
         parser.add_node(payload, span, num_children)
     },
     <ll:@L> "?" <rr:@R> => {
         let payload = AstNodePayload::ExprHole;
-        let span = parser.span(ll, rr);
+        let span = parser.record_span(ll, rr);
         let num_children = 0;
 
         parser.add_node(payload, span, num_children)
     },
     <ll:@L> "dontcare" <rr:@R> => {
         let payload = AstNodePayload::ExprDontcare;
-        let span = parser.span(ll, rr);
+        let span = parser.record_span(ll, rr);
         let num_children = 0;
 
         parser.add_node(payload, span, num_children)
     },
     <ll:@L> "(" <e:Expr> ")" <rr:@R> => {
         let payload = AstNodePayload::ExprParen;
-        let span = parser.span(ll, rr);
+        let span = parser.record_span(ll, rr);
         let num_children = 1;
 
         parser.add_node(payload, span, num_children)
@@ -1342,7 +1342,7 @@ Ofness: AstNodeId = {
             package: None,
             name: name.text,
         });
-        let span = parser.span(ll, rr);
+        let span = parser.record_span(ll, rr);
         let num_children = 0;
 
         parser.add_node(payload, span, num_children)
@@ -1352,7 +1352,7 @@ Ofness: AstNodeId = {
             package: Some(package.text),
             name: name.text,
         });
-        let span = parser.span(ll, rr);
+        let span = parser.record_span(ll, rr);
         let num_children = 0;
 
         parser.add_node(payload, span, num_children)
@@ -1361,16 +1361,16 @@ Ofness: AstNodeId = {
 
 Path: AstNodeId = {
     <ll:@L> <_start:Ident> <_end:("." Ident)*> <rr:@R> => {
-        let span = parser.span(ll, rr);
-        let path = parser.intern(span);
+        let span = parser.record_span(ll, rr);
+        let path = parser.intern(ll, rr);
         let payload = AstNodePayload::Path(payload::Path { path });
         let num_children = 0;
 
         parser.add_node(payload, span, num_children)
     },
     <ll:@L> "it" <_end:("." Ident)*> <rr:@R> => {
-        let span = parser.span(ll, rr);
-        let path = parser.intern(span);
+        let span = parser.record_span(ll, rr);
+        let path = parser.intern(ll, rr);
         let payload = AstNodePayload::Path(payload::Path { path });
         let num_children = 0;
 
@@ -1380,29 +1380,29 @@ Path: AstNodeId = {
 
 Index: u16 = {
     <ll:@L> "Nat" <rr:@R> => {
-        let span = parser.span(ll, rr);
-        let text = parser.text(span);
+        let span = parser.record_span(ll, rr);
+        let text = parser.text_between(ll, rr);
         std::str::from_utf8(text).unwrap().parse().unwrap()
     },
 }
 
 Width: u16 = {
     <ll:@L> "Nat" <rr:@R> => {
-        let span = parser.span(ll, rr);
-        let text = parser.text(span);
+        let span = parser.record_span(ll, rr);
+        let text = parser.text_between(ll, rr);
         std::str::from_utf8(text).unwrap().parse().unwrap()
     }
 }
 
 WordLit: InternedString = {
     <ll:@L> "Nat" <rr:@R> => {
-        let span = parser.span(ll, rr);
-        parser.intern(span)
+        let span = parser.record_span(ll, rr);
+        parser.intern(ll, rr)
     },
 
     <ll:@L> "Word" <rr:@R> => {
-        let span = parser.span(ll, rr);
-        parser.intern(span)
+        let span = parser.record_span(ll, rr);
+        parser.intern(ll, rr)
     },
 
 //    <nat:WORD_HEX> => stringtable.intern(nat.as_bytes().as_bstr()),
@@ -1416,9 +1416,9 @@ BitLit: bool = {
 
 Ident: payload::Ident = {
     <ll:@L> <ident:"Ident"> <rr:@R> => {
-        let span = parser.span(ll, rr);
+        let span = parser.record_span(ll, rr);
         payload::Ident {
-            text: parser.intern(span),
+            text: parser.intern(ll, rr),
             span,
         }
     },
@@ -1426,15 +1426,15 @@ Ident: payload::Ident = {
 
 Nat: InternedString = {
     <ll:@L> <nat:"Nat"> <rr:@R> => {
-        let span = parser.span(ll, rr);
-        parser.intern(span)
+        let span = parser.record_span(ll, rr);
+        parser.intern(ll, rr)
     },
 }
 
 Str: InternedString = {
     <ll:@L> <nat:"Str"> <rr:@R> => {
-        let span = parser.span(ll, rr);
-        parser.intern(span)
+        let span = parser.record_span(ll, rr);
+        parser.intern(ll, rr)
     },
 }
 

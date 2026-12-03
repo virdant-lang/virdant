@@ -94,6 +94,58 @@ impl Source {
         LineCol(line, col)
     }
 
+    /// Convert many byte offsets to line-cols in one pass. This is the
+    /// bulk counterpart of `to_linecol`: the offsets are counting-sorted
+    /// (total O(text + offsets) since every offset is < text length), then
+    /// a single sweep over the text tracks (line, col) incrementally and
+    /// fills every slot. The parser records raw offsets for every node and
+    /// payload span during the LALRPOP reduction and calls this once at the
+    /// end of parsing, so no per-span rescan of the text ever happens.
+    /// Returns line-cols in the same order as the input offsets.
+    pub fn to_linecols(&self, offsets: Vec<SourceOffset>) -> Vec<LineCol> {
+        let n = self.text.len();
+        let num = offsets.len();
+        let raw = |i: usize| -> usize { (offsets[i].0 as usize).min(n) };
+
+        // Counting-sort the offset indices by offset.
+        let mut pos = vec![0u32; n + 1];
+        for offset in &offsets {
+            pos[(offset.0 as usize).min(n)] += 1;
+        }
+        let mut sum = 0u32;
+        for p in pos.iter_mut() {
+            let count = *p;
+            *p = sum;
+            sum += count;
+        }
+        let mut sorted: Vec<usize> = vec![0; num];
+        for i in 0..num {
+            let o = raw(i);
+            sorted[pos[o] as usize] = i;
+            pos[o] += 1;
+        }
+
+        // Single sweep: walk the text once, emitting the (line, col) of
+        // each sorted offset as the cursor reaches it.
+        let mut linecols = vec![LineCol(1, 1); num];
+        let (mut line, mut col) = (1usize, 1usize);
+        let mut cursor = 0usize;
+        for i in sorted {
+            let off = raw(i);
+            while cursor < off {
+                if self.text[cursor] == b'\n' {
+                    line += 1;
+                    col = 1;
+                } else {
+                    col += 1;
+                }
+                cursor += 1;
+            }
+            linecols[i] = LineCol(line, col);
+        }
+        linecols
+    }
+
     pub fn to_region(&self, start: SourceOffset, end: SourceOffset) -> Region {
         let start_linecol = self.to_linecol(start);
         let end_linecol = self.to_linecol(end);

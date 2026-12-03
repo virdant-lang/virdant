@@ -3,18 +3,19 @@
 //! expression/pattern payloads) carried by AST nodes, each holding
 //! interned identifiers and flags produced by the parser.
 
-use crate::common::source::Span;
 use crate::common::{BinOp, ChannelDir, ComponentKind, DriverType, SocketRole, Strength, UnOp};
-use crate::syntax::parsing::InternedString;
+use crate::syntax::parsing::{InternedString, SpanId};
 
 /// An identifier occurrence as written in the source: the interned
 /// text plus the span of the occurrence itself.  Interning stays
 /// pure — equal names alias — while the occurrence carries where it
 /// was written, so diagnostics can point at just the name.
+/// The span is recorded during parsing as a raw source-offset pair
+/// (see `SpanId`) and resolved to line-cols once, after parsing.
 #[derive(Clone, Copy, Debug)]
 pub struct Ident {
     pub text: InternedString,
-    pub span: Span,
+    pub span: SpanId,
 }
 
 #[derive(Debug, Clone)]
@@ -356,8 +357,10 @@ pub struct Socket {
     pub name: InternedString,
     /// The span of the socket's name occurrence: lets diagnostics
     /// point at just the name rather than the whole `socket p of ...`
-    /// statement (which may include a driver block).
-    pub name_span: Span,
+    /// statement (which may include a driver block).  Recorded during
+    /// parsing as a raw source-offset pair (see `SpanId`) and resolved
+    /// to line-cols once, after parsing.
+    pub name_span: SpanId,
     pub role: SocketRole,
     pub doc_string: Option<InternedString>,
 }
