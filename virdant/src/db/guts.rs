@@ -96,21 +96,26 @@ impl Db {
     }
 
     pub(super) fn get_or_build(&self, query: Query, location: std::panic::Location<'static>) -> CachedVal {
+        #[cfg(not(feature = "tracedb"))]
+        let _ = location;
         if self.is_dirty(&query) {
-            let mut call_stack = self.call_stack.lock().unwrap();
-            let level = call_stack.len();
-            call_stack.push(query.clone());
-            self.trace.lock().unwrap().push(TraceElement {
-                query: query.clone(),
-                level,
-                cached: false,
-                location,
-            });
-            drop(call_stack);
+            #[cfg(feature = "tracedb")]
+            {
+                let mut call_stack = self.call_stack.lock().unwrap();
+                let level = call_stack.len();
+                call_stack.push(query.clone());
+                self.trace.lock().unwrap().push(TraceElement {
+                    query: query.clone(),
+                    level,
+                    cached: false,
+                    location,
+                });
+            }
             // Time the query build for the trace.  On wasm there is
             // no `Instant`, so the trace records a zero duration.
             let (mut cached_val, duration) = query_timing(|| query.clone().build(self));
             cached_val.duration = duration;
+            #[cfg(feature = "tracedb")]
             self.call_stack.lock().unwrap().pop();
             {
                 let mut map = self.map.try_lock().unwrap();
@@ -120,13 +125,16 @@ impl Db {
             self.dirty_cache.lock().unwrap().insert(query.clone(), false);
             cached_val
         } else {
-            let level = self.call_stack.lock().unwrap().len();
-            self.trace.lock().unwrap().push(TraceElement {
-                query: query.clone(),
-                level,
-                cached: true,
-                location,
-            });
+            #[cfg(feature = "tracedb")]
+            {
+                let level = self.call_stack.lock().unwrap().len();
+                self.trace.lock().unwrap().push(TraceElement {
+                    query: query.clone(),
+                    level,
+                    cached: true,
+                    location,
+                });
+            }
             let map = self.map.try_lock().unwrap();
             let cached_val = map.get(&query)
                 .unwrap_or_else(|| {
