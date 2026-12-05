@@ -20,19 +20,20 @@ pub builtin union type Valid[T : Type] {
 
 //> `Sync` synchronizes a `Bit` input on one clock domain
 //> on another clock domain `clock`
+@unsafe_clocks
 pub builtin mod Sync {
     //> An input `Bit` on another clock domain
-    incoming inp : Bit
+    incoming inp : Bit async
 
     //> The clock of the output
     incoming clock : Clock
 
-    reg meta : Bit {
+    reg meta : Bit on clock {
         it <= inp
     }
 
     //> The clock of the output
-    outgoing reg out : Bit {
+    outgoing reg out : Bit on clock {
         it <= meta
     }
 }
