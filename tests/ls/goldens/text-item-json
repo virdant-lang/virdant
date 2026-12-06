@@ -1,0 +1,1 @@
+{"found":true,"fqn":"types::Base","text":"pub mod Base {\n    incoming clock : Clock\n    incoming data : Word[32]\n    outgoing result : Word[32]\n\n    reg state : Word[32] {\n        it <= data\n    }\n\n    result := state\n}"}

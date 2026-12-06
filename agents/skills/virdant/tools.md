@@ -242,6 +242,8 @@ exactly one Clock; writing `on clock` there is a WARNING.
   - `vir ls symbols [PACKAGE]` — items (moddef, structdef, ...).
   - `vir ls components <MODDEF>` — a module's components.
   - `vir ls type-of <loc>` — the type of the expression at a location.
+  - `vir ls text <FQN>` — the full source text of a package (`pkg`), an
+    item (`pkg::Item`), or a slot (`pkg::Item::slot`).
   - All accept `--json` for stable machine-readable output.
 - `vir completion <shell>` — print a completion script for `bash`, `zsh`,
   `fish`, `powershell`, or `elvish` (e.g. `vir completion bash >> ~/.bashrc`).

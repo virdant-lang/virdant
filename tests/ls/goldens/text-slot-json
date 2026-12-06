@@ -1,0 +1,1 @@
+{"found":true,"fqn":"types::Base::state","text":"    reg state : Word[32] {\n        it <= data\n    }"}

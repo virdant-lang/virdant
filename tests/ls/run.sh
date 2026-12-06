@@ -107,6 +107,18 @@ run_query components-top-json      components top::Top --json
 run_query components-human         components types::Base
 run_query components-notfound-json components NoSuch::Module --json
 
+# -------------------------------------------------------------------- text
+# The FQN may be a package, an item, or a slot; the text is the symbol's
+# full source text (the whole package file, the item, or the slot's
+# declaring statement with its driver block).
+run_query text-package-json     text types --json
+run_query text-package-human    text types
+run_query text-item-json        text types::Base --json
+run_query text-item-human       text types::Base
+run_query text-slot-json        text types::Base::state --json
+run_query text-slot-human       text types::Base::state
+run_query text-notfound-json    text NoSuch::Thing --json
+
 # ---------------------------------------------------------------- type-of
 run_query typeof-json           type-of src/top.vir:15:20 --json
 run_query typeof-human          type-of src/top.vir:15:20

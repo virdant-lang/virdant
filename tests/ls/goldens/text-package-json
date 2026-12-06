@@ -1,0 +1,1 @@
+{"found":true,"fqn":"types","text":"pub struct type Vector {\n    elements : Word[16]\n    scale : Bit\n}\n\npub enum type Color {\n    Red   = 0w2\n    Green = 1w2\n    Blue  = 2w2\n}\n\npub mod Base {\n    incoming clock : Clock\n    incoming data : Word[32]\n    outgoing result : Word[32]\n\n    reg state : Word[32] {\n        it <= data\n    }\n\n    result := state\n}\n"}

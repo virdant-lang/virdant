@@ -2121,6 +2121,64 @@ fn run_type_of(dir: &Path, location: &str, json: bool) -> CliResult<()> {
     Ok(())
 }
 
+/// Prints the full source text of a named symbol: a whole package
+/// (`pkg`), an item (`pkg::Item`), or a slot (`pkg::Item::slot`).  A
+/// qualified name resolves straight in the symbol table; a bare name
+/// names a package when one is loaded, else it is searched as an item.
+fn run_text(dir: &Path, fqn: &str, json: bool) -> CliResult<()> {
+    let project = project_for_dir(dir)?;
+
+    if !fqn.contains("::") {
+        let packages = project.db.get_packages();
+        if let Some(package) = packages.id(BString::from(fqn.as_bytes()).as_bstr()) {
+            let text = project.db.get_source(package).text().to_str_lossy().into_owned();
+            if json {
+                println!("{}", json!({ "found": true, "fqn": fqn, "text": text }));
+            } else {
+                println!("{}", text.trim_end_matches('\n'));
+            }
+            return Ok(());
+        }
+    }
+
+    match queries::resolve_name(&project.db, fqn) {
+        NameResolution::Found(symbol) => {
+            let parsing = project.db.get_parsing(symbol.location.package());
+            let node = parsing.ast_node(symbol.location.ast_node_id());
+            // The node's span starts at its first token; widen the start
+            // back to the first column of its line so the text carries
+            // the declaration's leading indentation (statements are
+            // one-per-line, so that whitespace is exactly the indent).
+            let span = node.span();
+            let span = Span::new(LineCol::new(span.start().line(), 1), span.end());
+            let text = parsing.text(span).to_str_lossy().into_owned();
+            if json {
+                println!("{}", json!({ "found": true, "fqn": symbol.fqn().to_str_lossy(), "text": text }));
+            } else {
+                println!("{}", text.trim_end_matches('\n'));
+            }
+        }
+        NameResolution::Ambiguous(symbols) => {
+            let names: Vec<String> = symbols.iter()
+                .map(|symbol| symbol.fqn().to_str_lossy().into_owned())
+                .collect();
+            if json {
+                println!("{}", json!({ "found": false, "ambiguous": names }));
+            } else {
+                println!("Ambiguous name {fqn}: {}", names.join(", "));
+            }
+        }
+        NameResolution::NotFound => {
+            if json {
+                println!("{}", json!({ "found": false }));
+            } else {
+                println!("No package, item, or slot named {fqn} in {}", dir.display());
+            }
+        }
+    }
+    Ok(())
+}
+
 #[derive(Parser, Debug)]
 #[command(name = "vir-ls", author, version, about, subcommand_required = true, arg_required_else_help = true)]
 struct Cli {
@@ -2208,6 +2266,17 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
+
+    /// The full source text of a package, item, or slot
+    Text {
+        /// The symbol's FQN: a package (pkg), an item (pkg::Item), or a
+        /// slot (pkg::Item::slot)
+        fqn: String,
+
+        /// Render the output as JSON
+        #[arg(long)]
+        json: bool,
+    },
 }
 
 #[tokio::main]
@@ -2252,6 +2321,7 @@ async fn main() {
         Command::Symbols { package, json } => run_symbols(&dir, package.as_deref(), json),
         Command::Components { moddef, json } => run_components(&dir, &moddef, json),
         Command::TypeOf { location, json } => run_type_of(&dir, &location, json),
+        Command::Text { fqn, json } => run_text(&dir, &fqn, json),
     };
 
     // Exit-code contract: exit 2 only when the tool could not run (bad

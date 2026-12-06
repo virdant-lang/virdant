@@ -1,0 +1,3 @@
+    reg state : Word[32] {
+        it <= data
+    }
