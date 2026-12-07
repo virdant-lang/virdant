@@ -49,17 +49,80 @@ pub fn toolchain_for(fpga: &str) -> Option<Toolchain> {
 /// so a timing miss no longer fails the run — which makes the first
 /// attempt succeed, so `tries` then only matters for hard placement
 /// failures (overutilization and the like).
-#[derive(Debug, Clone, Copy)]
+/// `extra_args` are the optional `[pnr.nextpnr]` args from
+/// `virdant.toml`; they are placed *before* every flag Virdant controls
+/// (including `--seed`), so Virdant's own args win any conflict.
+#[derive(Debug, Clone)]
 pub struct PnrOptions {
     pub tries: u32,
     pub seed: u32,
     pub allow_timing_failure: bool,
+    pub extra_args: Vec<String>,
 }
 
 impl Default for PnrOptions {
     fn default() -> Self {
-        PnrOptions { tries: 1, seed: 1, allow_timing_failure: false }
+        PnrOptions { tries: 1, seed: 1, allow_timing_failure: false, extra_args: vec![] }
     }
+}
+
+/// Extra yosys customization from `[synth.yosys]` in `virdant.toml`.
+///
+/// By default synthesis runs the generated script `read_verilog ...;`
+/// `synth_<family> ...` (written to `build/script.ys`).  `pre`/`post`
+/// insert extra yosys commands around the built-in synth command and
+/// `flags` appends extra flags to it.  `script` replaces the generated
+/// script entirely, with `{include_dir}`/`{sv_files}`/`{top}`/`{json}`
+/// (and ice40's `{device}`) substituted from the build inputs.
+#[derive(Debug, Clone, Default)]
+pub struct YosysOptions {
+    pub flags: Vec<String>,
+    pub pre: Vec<String>,
+    pub post: Vec<String>,
+    pub script: Option<PathBuf>,
+}
+
+impl YosysOptions {
+    /// Whether anything is configured at all: when false, the
+    /// generated script is exactly what it was before `[synth.yosys]`
+    /// existed.
+    pub fn is_empty(&self) -> bool {
+        self.flags.is_empty() && self.pre.is_empty() && self.post.is_empty() && self.script.is_none()
+    }
+}
+
+/// Extra nextpnr args from `[pnr.nextpnr]` in `virdant.toml`.
+/// `args` applies to every family; the per-family tables
+/// (`[pnr.nextpnr.ice40]` / `[pnr.nextpnr.xilinx]`) override it
+/// wholesale when present.
+#[derive(Debug, Clone, Default)]
+pub struct NextpnrOptions {
+    pub args: Vec<String>,
+    pub ice40: Option<Vec<String>>,
+    pub xilinx: Option<Vec<String>>,
+}
+
+impl NextpnrOptions {
+    pub fn is_empty(&self) -> bool {
+        self.args.is_empty() && self.ice40.is_none() && self.xilinx.is_none()
+    }
+
+    /// The extra args for `toolchain`: the family-specific list when
+    /// present, else the generic list.
+    pub fn args_for(&self, toolchain: Toolchain) -> &Vec<String> {
+        match toolchain {
+            Toolchain::Ice40 => self.ice40.as_ref().unwrap_or(&self.args),
+            Toolchain::Xilinx => self.xilinx.as_ref().unwrap_or(&self.args),
+        }
+    }
+}
+
+/// Both optional toolchain-customization tables, as read from
+/// `virdant.toml` by `vir_common::read_toolchain_config`.
+#[derive(Debug, Clone, Default)]
+pub struct ToolchainConfig {
+    pub yosys: YosysOptions,
+    pub nextpnr: NextpnrOptions,
 }
 
 /// Runs synthesis, place-and-route, and bitstream packing for the
@@ -73,18 +136,19 @@ pub fn run_toolchain(
     part: Option<&BString>,
     freq_mhz: Option<f64>,
     toolchain: Toolchain,
+    yosys: &YosysOptions,
     opts: PnrOptions,
 ) -> Result<(), String> {
     match toolchain {
         Toolchain::Ice40 => {
-            synth_ice40(builddir, project, top, part)?;
+            synth_ice40(builddir, project, top, part, yosys)?;
             pnr_ice40(builddir, project, top, part, freq_mhz, opts)?;
             pack_ice40(builddir, project)
         }
         // `--freq` for nextpnr-xilinx is a separate follow-up; the
         // Xilinx runner is left untouched until then.
         Toolchain::Xilinx => {
-            synth_xilinx(builddir, project, top)?;
+            synth_xilinx(builddir, project, top, yosys)?;
             pnr_xilinx(builddir, project, part, opts)?;
             pack_xilinx(builddir, project, part)
         }
@@ -137,10 +201,11 @@ pub fn run_synth(
     top: &str,
     part: Option<&BString>,
     toolchain: Toolchain,
+    yosys: &YosysOptions,
 ) -> Result<(), String> {
     match toolchain {
-        Toolchain::Ice40 => synth_ice40(builddir, project, top, part),
-        Toolchain::Xilinx => synth_xilinx(builddir, project, top),
+        Toolchain::Ice40 => synth_ice40(builddir, project, top, part, yosys),
+        Toolchain::Xilinx => synth_xilinx(builddir, project, top, yosys),
     }
 }
 
@@ -206,30 +271,77 @@ pub fn flash_bitstream(
     Ok(())
 }
 
-/// Synthesis for ice40: yosys `synth_ice40`, writing
-/// `<builddir>/<project>.json`.  The abc9 `-device` family (`hx`/`lp`/
-/// `u`) is derived from the platform's `@part` chip so the abc9 timing
-/// model matches the part being targeted.
-fn synth_ice40(builddir: &Path, project: &str, top: &str, part: Option<&BString>) -> Result<(), String> {
-    let builddir = builddir.to_path_buf();
-    let device = abc9_device(part)?;
-
-    // Write yosys script
-    let sv_files = glob_sv_files(&builddir);
-    let sv_list: Vec<String> = sv_files.iter()
+/// Assembles the yosys script run by `synth_ice40`/`synth_xilinx`.
+///
+/// Without a `[synth.yosys] script` override, the script is one line
+/// per command:
+///
+/// ```text
+/// read_verilog -I <include_dir> <sv_files>
+/// <pre commands>
+/// <synth_command>   (includes any extra flags)
+/// <post commands>
+/// ```
+///
+/// With an override, the named script file is read and used verbatim
+/// after substituting the placeholders `{include_dir}`, `{sv_files}`,
+/// `{top}`, `{json}`, and (ice40 only) `{device}`.
+fn build_yosys_script(
+    include_dir: &Path,
+    sv_files: &[PathBuf],
+    top: &str,
+    project_json: &Path,
+    synth_command: &str,
+    yosys: &YosysOptions,
+    device: Option<&str>,
+) -> Result<String, String> {
+    if let Some(script) = &yosys.script {
+        let content = std::fs::read_to_string(script).map_err(|err| {
+            format!(
+                "could not read [synth.yosys] script {}: {err}",
+                script.to_string_lossy(),
+            )
+        })?;
+        let sv_list: Vec<String> = sv_files
+            .iter()
+            .map(|p| p.to_string_lossy().into_owned())
+            .collect();
+        let substituted = content
+            .replace("{include_dir}", &include_dir.to_string_lossy())
+            .replace("{sv_files}", &sv_list.join(" "))
+            .replace("{top}", top)
+            .replace("{json}", &project_json.to_string_lossy());
+        return match device {
+            Some(device) => Ok(substituted.replace("{device}", device)),
+            None if substituted.contains("{device}") => Err(
+                "the {device} placeholder in a [synth.yosys] script is only defined for ice40"
+                    .to_string(),
+            ),
+            None => Ok(substituted),
+        };
+    }
+    let sv_list: Vec<String> = sv_files
+        .iter()
         .map(|p| p.to_string_lossy().into_owned())
         .collect();
-    let project_json = builddir.join(format!("{project}.json"));
-    let script_content = format!(
-        "read_verilog -I {} {}; synth_ice40 -device {device} -top {top} -json {}",
-        builddir.to_string_lossy(),
+    let mut lines = vec![format!(
+        "read_verilog -I {} {}",
+        include_dir.to_string_lossy(),
         sv_list.join(" "),
-        project_json.to_string_lossy(),
-    );
-    let script_path = builddir.join("script.ys");
-    std::fs::write(&script_path, &script_content).unwrap();
+    )];
+    lines.extend(yosys.pre.iter().cloned());
+    lines.push(synth_command.to_string());
+    lines.extend(yosys.post.iter().cloned());
+    Ok(lines.join("\n"))
+}
 
-    // Run yosys
+/// Runs yosys on the given script contents, which are written to
+/// `<builddir>/script.ys` (left behind for inspection, next to the
+/// `yosys.log` it produces).
+fn run_yosys(builddir: &Path, script_content: &str) -> Result<(), String> {
+    let script_path = builddir.join("script.ys");
+    std::fs::write(&script_path, script_content).unwrap();
+
     let yosys_log = builddir.join("yosys.log");
     let output = std::process::Command::new("yosys")
         .arg("-l").arg(&yosys_log)
@@ -242,8 +354,59 @@ fn synth_ice40(builddir: &Path, project: &str, top: &str, part: Option<&BString>
     }
     println!("{}", BStr::new(&output.stdout));
     println!("yosys OK");
-
     Ok(())
+}
+
+/// Synthesis for ice40: yosys `synth_ice40`, writing
+/// `<builddir>/<project>.json`.  The abc9 `-device` family (`hx`/`lp`/
+/// `u`) is derived from the platform's `@part` chip so the abc9 timing
+/// model matches the part being targeted.
+fn synth_ice40(
+    builddir: &Path,
+    project: &str,
+    top: &str,
+    part: Option<&BString>,
+    yosys: &YosysOptions,
+) -> Result<(), String> {
+    let builddir = builddir.to_path_buf();
+    let device = abc9_device(part)?;
+
+    let sv_files = glob_sv_files(&builddir);
+    let project_json = builddir.join(format!("{project}.json"));
+    let mut synth_command = format!(
+        "synth_ice40 -device {device} -top {top} -json {}",
+        project_json.to_string_lossy(),
+    );
+    if !yosys.flags.is_empty() {
+        synth_command.push(' ');
+        synth_command.push_str(&yosys.flags.join(" "));
+    }
+    let script_content = build_yosys_script(
+        &builddir,
+        &sv_files,
+        top,
+        &project_json,
+        &synth_command,
+        yosys,
+        Some(device),
+    )?;
+    run_yosys(&builddir, &script_content)
+}
+
+/// Warns when `[pnr.nextpnr]` extra args try to set `--seed`: the
+/// controlled `--seed` flag is always appended after the extra args
+/// (nextpnr takes the last occurrence), so the extra value is dead —
+/// point the user at the CLI flag that does work.
+fn warn_seed_override(extra_args: &[String]) {
+    if extra_args
+        .iter()
+        .any(|arg| arg == "--seed" || arg.starts_with("--seed="))
+    {
+        eprintln!(
+            "Warning: ignoring --seed in [pnr.nextpnr] extra args; \
+             Virdant's own --seed (CLI) always wins.  Use `vir pnr --seed` instead",
+        );
+    }
 }
 
 /// Place-and-route for ice40: nextpnr-ice40, run `opts.tries` times
@@ -266,6 +429,7 @@ fn pnr_ice40(
     let project_json = builddir.join(format!("{project}.json"));
     let project_asc = builddir.join(format!("{project}.asc"));
     let attempts = attempts_dir(&builddir)?;
+    warn_seed_override(&opts.extra_args);
 
     for attempt in 0..opts.tries {
         let seed = opts.seed + attempt;
@@ -274,6 +438,9 @@ fn pnr_ice40(
 
         let mut command = std::process::Command::new("nextpnr-ice40");
         command
+            // Extra args first: every flag below is controlled by
+            // Virdant (including --seed) and must win any conflict.
+            .args(&opts.extra_args)
             .arg(format!("--{chip}"))
             .arg("--top").arg(top)
             .arg("--json").arg(&project_json)
@@ -344,39 +511,33 @@ fn pack_ice40(builddir: &Path, project: &str) -> Result<(), String> {
 
 /// Synthesis for Xilinx 7-series: yosys `synth_xilinx`, writing
 /// `<builddir>/<project>.json`.
-fn synth_xilinx(builddir: &Path, project: &str, top: &str) -> Result<(), String> {
+fn synth_xilinx(
+    builddir: &Path,
+    project: &str,
+    top: &str,
+    yosys: &YosysOptions,
+) -> Result<(), String> {
     let builddir = builddir.to_path_buf();
 
-    // Write yosys script
     let sv_files = glob_sv_files(&builddir);
-    let sv_list: Vec<String> = sv_files.iter()
-        .map(|p| p.to_string_lossy().into_owned())
-        .collect();
     let project_json = builddir.join(format!("{project}.json"));
-    let script_content = format!(
-        "read_verilog -I {} {}; synth_xilinx -flatten -abc9 -arch xc7 -top {top}; write_json {}",
-        builddir.to_string_lossy(),
-        sv_list.join(" "),
-        project_json.to_string_lossy(),
-    );
-    let script_path = builddir.join("script.ys");
-    std::fs::write(&script_path, &script_content).unwrap();
-
-    // Run yosys
-    let yosys_log = builddir.join("yosys.log");
-    let output = std::process::Command::new("yosys")
-        .arg("-l").arg(&yosys_log)
-        .arg(&script_path)
-        .output()
-        .unwrap();
-    if !output.status.success() {
-        eprintln!("{}", BStr::new(&output.stderr));
-        return Err("yosys failed".to_string());
+    let mut synth_command = format!("synth_xilinx -flatten -abc9 -arch xc7 -top {top}");
+    if !yosys.flags.is_empty() {
+        synth_command.push(' ');
+        synth_command.push_str(&yosys.flags.join(" "));
     }
-    println!("{}", BStr::new(&output.stdout));
-    println!("yosys OK");
-
-    Ok(())
+    let script_content = build_yosys_script(
+        &builddir,
+        &sv_files,
+        top,
+        &project_json,
+        // The Xilinx flow writes the netlist with an explicit
+        // write_json at the end, after any [synth.yosys] post commands.
+        &format!("{synth_command}; write_json {}", project_json.to_string_lossy()),
+        yosys,
+        None,
+    )?;
+    run_yosys(&builddir, &script_content)
 }
 
 /// Place-and-route for Xilinx 7-series: nextpnr-xilinx, run
@@ -402,6 +563,7 @@ fn pnr_xilinx(
     let project_json = builddir.join(format!("{project}.json"));
     let project_fasm = builddir.join(format!("{project}.fasm"));
     let attempts = attempts_dir(&builddir)?;
+    warn_seed_override(&opts.extra_args);
 
     for attempt in 0..opts.tries {
         let seed = opts.seed + attempt;
@@ -409,6 +571,9 @@ fn pnr_xilinx(
         println!("nextpnr-xilinx: attempt {}/{}, seed {seed}", attempt + 1, opts.tries);
 
         let output = match std::process::Command::new("nextpnr-xilinx")
+            // Extra args first: every flag below is controlled by
+            // Virdant (including --seed) and must win any conflict.
+            .args(&opts.extra_args)
             .arg("--chipdb").arg(&chipdb)
             .arg("--xdc").arg(&xdc)
             .arg("--json").arg(&project_json)

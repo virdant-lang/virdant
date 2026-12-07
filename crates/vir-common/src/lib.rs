@@ -335,6 +335,100 @@ pub fn read_virt_baud(cwd: &Path) -> Option<u64> {
     }
 }
 
+/// Read the optional toolchain-customization tables (`[synth.yosys]`
+/// and `[pnr.nextpnr]`) from `virdant.toml` in `cwd`.  A missing file
+/// or missing sections yields the default (no customization);
+/// malformed sections are hard errors (exit 1).
+pub fn read_toolchain_config(cwd: &Path) -> build::ToolchainConfig {
+    let Some(manifest) = project_manifest(cwd) else {
+        return build::ToolchainConfig::default();
+    };
+    read_toolchain_config_from(&manifest)
+}
+
+/// Like [`read_toolchain_config`], but reads from an already-resolved
+/// manifest path.
+pub fn read_toolchain_config_from(manifest: &Path) -> build::ToolchainConfig {
+    let text = match std::fs::read_to_string(manifest) {
+        Ok(text) => text,
+        Err(_) => return build::ToolchainConfig::default(),
+    };
+    let Ok(toml) = toml::from_str::<toml::Value>(&text) else {
+        return build::ToolchainConfig::default();
+    };
+    let mut config = build::ToolchainConfig::default();
+
+    if let Some(yosys) = toml.get("synth").and_then(|synth| synth.get("yosys")) {
+        let flags = string_array(yosys, "synth.yosys.flags", manifest);
+        let pre = string_array(yosys, "synth.yosys.pre", manifest);
+        let post = string_array(yosys, "synth.yosys.post", manifest);
+        let script = match yosys.get("script") {
+            None => None,
+            Some(value) => {
+                let script = value.as_str().unwrap_or_else(|| {
+                    toolchain_config_error(manifest, "synth.yosys.script must be a string")
+                });
+                Some(
+                    manifest
+                        .parent()
+                        .unwrap_or(Path::new("."))
+                        .join(script),
+                )
+            }
+        };
+        if script.is_some() && !(flags.is_empty() && pre.is_empty() && post.is_empty()) {
+            toolchain_config_error(
+                manifest,
+                "synth.yosys.script replaces the generated script; it cannot be \
+                 combined with synth.yosys flags/pre/post",
+            );
+        }
+        config.yosys = build::YosysOptions { flags, pre, post, script };
+    }
+
+    if let Some(nextpnr) = toml.get("pnr").and_then(|pnr| pnr.get("nextpnr")) {
+        let args = string_array(nextpnr, "pnr.nextpnr.args", manifest);
+        let ice40 = nextpnr
+            .get("ice40")
+            .map(|table| string_array(table, "pnr.nextpnr.ice40.args", manifest));
+        let xilinx = nextpnr
+            .get("xilinx")
+            .map(|table| string_array(table, "pnr.nextpnr.xilinx.args", manifest));
+        config.nextpnr = build::NextpnrOptions { args, ice40, xilinx };
+    }
+
+    config
+}
+
+/// Hard error for a malformed toolchain-customization section.
+fn toolchain_config_error(manifest: &Path, detail: &str) -> ! {
+    eprintln!(
+        "error: invalid toolchain customization in {}: {detail}",
+        manifest.display(),
+    );
+    std::process::exit(1);
+}
+
+/// Reads an optional array-of-strings key at TOML path `path` from
+/// `table`, hard-erroring (via [`toolchain_config_error`]) on a
+/// value of the wrong type.
+fn string_array(table: &toml::Value, path: &str, manifest: &Path) -> Vec<String> {
+    let Some(value) = table.get(path.rsplit('.').next().unwrap_or(path)) else {
+        return vec![];
+    };
+    let wrong_type = || {
+        toolchain_config_error(manifest, &format!("{path} must be an array of strings"))
+    };
+    match value.as_array() {
+        Some(items) => items
+            .iter()
+            .map(|item| item.as_str().map(str::to_owned))
+            .collect::<Option<Vec<_>>>()
+            .unwrap_or_else(wrong_type),
+        None => wrong_type(),
+    }
+}
+
 /// Read `[project].name` from `virdant.toml` in `cwd`.
 pub fn read_project_name(cwd: &Path) -> Option<String> {
     read_project_name_from(&project_manifest(cwd)?)

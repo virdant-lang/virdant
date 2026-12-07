@@ -23,7 +23,7 @@ use virdant::analysis::symbols::SymbolKind;
 
 use common::{
     copy_ext_dir, copy_tree, dump_diagnostic, dump_diagnostics, read_prog_key, read_prog_key_from,
-    read_project_name_from,
+    read_project_name_from, read_toolchain_config,
 };
 
 // The `Args` struct and `Command` enum are defined in `cli`, built up
@@ -406,6 +406,11 @@ struct BitstreamPlan {
     part: Option<BString>,
     freq_mhz: Option<f64>,
     toolchain: vir_common::build::Toolchain,
+    /// Extra yosys customization from `[synth.yosys]` in `virdant.toml`.
+    yosys: vir_common::build::YosysOptions,
+    /// Extra nextpnr args from `[pnr.nextpnr]` in `virdant.toml`,
+    /// resolved for the plan's toolchain family.
+    pnr_extra_args: Vec<String>,
 }
 
 fn plan_bitstream(args: &Args) -> BitstreamPlan {
@@ -530,6 +535,21 @@ fn plan_bitstream(args: &Args) -> BitstreamPlan {
         std::process::exit(1);
     };
 
+    // Optional [synth.yosys] / [pnr.nextpnr] customization from
+    // virdant.toml.  The nextpnr args are resolved per family now
+    // that the toolchain is known.
+    let toolchain_config = read_toolchain_config(&cwd);
+    if !toolchain_config.yosys.is_empty() {
+        println!("Using [synth.yosys] customization from virdant.toml");
+    }
+    let pnr_extra_args = toolchain_config.nextpnr.args_for(toolchain).clone();
+    if !pnr_extra_args.is_empty() {
+        println!(
+            "Using extra nextpnr args from virdant.toml: {}",
+            pnr_extra_args.join(" "),
+        );
+    }
+
     // Late-binding check: an image memory with a write site is only
     // supported when the toolchain can load memory contents at
     // configuration time.  The source-level check is toolchain-agnostic,
@@ -604,6 +624,8 @@ fn plan_bitstream(args: &Args) -> BitstreamPlan {
         part,
         freq_mhz,
         toolchain,
+        yosys: toolchain_config.yosys,
+        pnr_extra_args,
     }
 }
 
@@ -614,13 +636,15 @@ fn pnr_options(tries: u32, seed: u32, allow_timing_failure: bool) -> vir_common:
         eprintln!("--tries must be at least 1");
         std::process::exit(1);
     }
-    vir_common::build::PnrOptions { tries, seed, allow_timing_failure }
+    vir_common::build::PnrOptions { tries, seed, allow_timing_failure, extra_args: vec![] }
 }
 
 /// Synthesize, place-and-route, and pack a bitstream (`vir bitstream`).
 fn bitstream(args: &Args) -> String {
     let plan = plan_bitstream(args);
-    vir_common::build::run_toolchain(&plan.builddir, &plan.project, &plan.verilog_top, plan.part.as_ref(), plan.freq_mhz, plan.toolchain, vir_common::build::PnrOptions::default())
+    let mut opts = vir_common::build::PnrOptions::default();
+    opts.extra_args = plan.pnr_extra_args;
+    vir_common::build::run_toolchain(&plan.builddir, &plan.project, &plan.verilog_top, plan.part.as_ref(), plan.freq_mhz, plan.toolchain, &plan.yosys, opts)
         .unwrap_or_else(|e| {
             eprintln!("Toolchain error: {e}");
             std::process::exit(1);
@@ -636,7 +660,7 @@ fn bitstream(args: &Args) -> String {
 /// (e.g. to inspect it, or to re-run PnR separately).
 fn synth(args: &Args) {
     let plan = plan_bitstream(args);
-    vir_common::build::run_synth(&plan.builddir, &plan.project, &plan.verilog_top, plan.part.as_ref(), plan.toolchain)
+    vir_common::build::run_synth(&plan.builddir, &plan.project, &plan.verilog_top, plan.part.as_ref(), plan.toolchain, &plan.yosys)
         .unwrap_or_else(|e| {
             eprintln!("Toolchain error: {e}");
             std::process::exit(1);
@@ -653,7 +677,8 @@ fn synth(args: &Args) {
 /// not reflected in it.
 fn pnr(args: &Args, tries: u32, seed: u32, allow_timing_failure: bool) {
     let plan = plan_bitstream(args);
-    let opts = pnr_options(tries, seed, allow_timing_failure);
+    let mut opts = pnr_options(tries, seed, allow_timing_failure);
+    opts.extra_args = plan.pnr_extra_args;
     vir_common::build::run_pnr(&plan.builddir, &plan.project, &plan.verilog_top, plan.part.as_ref(), plan.freq_mhz, plan.toolchain, opts)
         .unwrap_or_else(|e| {
             eprintln!("PnR error: {e}");
@@ -697,8 +722,9 @@ fn programmer_for(platform: &str) -> (&'static str, &'static [&'static str]) {
 
 fn upload(args: &Args, tries: u32, seed: u32, allow_timing_failure: bool) {
     let plan = plan_bitstream(args);
-    let opts = pnr_options(tries, seed, allow_timing_failure);
-    vir_common::build::run_toolchain(&plan.builddir, &plan.project, &plan.verilog_top, plan.part.as_ref(), plan.freq_mhz, plan.toolchain, opts)
+    let mut opts = pnr_options(tries, seed, allow_timing_failure);
+    opts.extra_args = plan.pnr_extra_args;
+    vir_common::build::run_toolchain(&plan.builddir, &plan.project, &plan.verilog_top, plan.part.as_ref(), plan.freq_mhz, plan.toolchain, &plan.yosys, opts)
         .unwrap_or_else(|e| {
             eprintln!("Toolchain error: {e}");
             std::process::exit(1);
