@@ -2,7 +2,7 @@
 //! in one module, wired to different peers.
 //!
 //! The harness module `Stim` declares two `Link` sockets, `inp` and
-//! `out`, and wires each to its own server peer: `inp` to `peer_a`
+//! `out`, and wires each to its own reverse peer: `inp` to `peer_a`
 //! (answers `req + 1`) and `out` to `peer_b` (answers `req + 2`).
 //! The two request streams are kept 100 apart on every cycle, so a
 //! crossed wire or a leaked value can never coincide with the
@@ -13,7 +13,7 @@
 
 import virt
 
-//> Request/response socket: the client drives `req`, the server
+//> Request/response socket: the forward drives `req`, the reverse
 //> answers with `rsp`.
 socket Link {
     outgoing req : Word[8]

@@ -1030,7 +1030,7 @@ impl Sim {
     }
 
     /// The role of the socket instance whose elaborated path prefix is
-    /// `prefix` (e.g. `SocketRole::Server` for `"top.inp"`), or `None`
+    /// `prefix` (e.g. `SocketRole::Reverse` for `"top.inp"`), or `None`
     /// when `prefix` does not name a socket instance.
     pub fn socket_role(&self, prefix: &[u8]) -> Option<SocketRole> {
         let elaboration = self.elaboration();

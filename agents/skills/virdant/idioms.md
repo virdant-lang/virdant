@@ -131,7 +131,7 @@ mod Light {
 ```virdant
 //! Producer/consumer over the builtin Pipe socket.
 
-mod Client[W : Type] {
+mod Forward[W : Type] {
     incoming d : W
 
     forward socket pipe of Pipe[W]
@@ -144,7 +144,7 @@ mod Client[W : Type] {
     ready := pipe.ready
 }
 
-mod Server[W : Type] {
+mod Reverse[W : Type] {
     reverse socket pipe of Pipe[W] {
         it.ready := true
     }
@@ -154,10 +154,10 @@ mod Server[W : Type] {
 }
 
 mod Connected {
-    mod c8 of Client[Word[8]] {
+    mod c8 of Forward[Word[8]] {
         it.d := 0b1010_0011
     }
-    mod s8 of Server[Word[8]] {
+    mod s8 of Reverse[Word[8]] {
         c8.pipe :=: it.pipe
     }
 }

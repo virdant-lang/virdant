@@ -182,7 +182,7 @@ pub(crate) fn nat_arg_value(
 }
 
 /// Resolve and kind-check the type arguments written on an
-/// instantiation — a socket instance (`client socket p of Pipe[...]`)
+/// instantiation — a socket instance (`forward socket p of Pipe[...]`)
 /// or a submodule instance (`mod f of Fifo[...]`) — against the
 /// instantiated def's generic parameters.
 ///

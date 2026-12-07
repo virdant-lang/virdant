@@ -45,7 +45,7 @@ When naming variables with a number, always start from 0 and do not put an under
 GOOD: `client0`
 BAD:  `client_0`
 
-Unless it is conventional for the technology, consider using "client" instead of "master" and "server" instead of "slave".
+Unless it is conventional for the technology, consider using "forward" instead of "master" and "reverse" instead of "slave" (these match the socket role keywords).
 Alternatively, you may use the terms "controller" for "master" and "device" for "slave" as well.
 
 

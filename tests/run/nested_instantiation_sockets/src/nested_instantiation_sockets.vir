@@ -20,7 +20,7 @@
 
 import virt
 
-//> Request/response handshake: the client drives `req`, the server
+//> Request/response handshake: the forward drives `req`, the reverse
 //> answers with `rsp`.
 socket Handshake {
     outgoing req : Word[8]
@@ -29,19 +29,19 @@ socket Handshake {
 
 //> Pure combinational relay between two `Handshake` sockets.
 //>
-//> The server side `a` faces the grandparent's `top_port`; the client
+//> The reverse side `a` faces the grandparent's `top_port`; the forward
 //> side `b` faces the grandchild's `link`.  `b.req` retransmits
 //> `a.req`, and `a.rsp` retransmits `b.rsp`, with no registers in
 //> between.
 mod Mid {
-    //> Server side, bulk-connected to the grandparent's `top_port`.
+    //> Reverse side, bulk-connected to the grandparent's `top_port`.
     reverse socket a of Handshake
         where it.rsp dependson b.rsp
     {
         it.rsp := b.rsp
     }
 
-    //> Client side, bulk-connected to the grandchild's `link`.
+    //> Forward side, bulk-connected to the grandchild's `link`.
     forward socket b of Handshake
         where it.req dependson a.req
     {
@@ -53,7 +53,7 @@ mod Mid {
 //>
 //> Answers each request combinationally with `req + 1`.
 mod Leaf {
-    //> Server side, bulk-connected to `mid.b`.
+    //> Reverse side, bulk-connected to `mid.b`.
     reverse socket link of Handshake {
         it.rsp := it.req + 1w8
     }
@@ -73,8 +73,8 @@ mod Grandparent {
     mod leaf of Leaf
 
     //> Child relay.  The grandparent bulk-connects its own socket
-    //> port to the relay's server side and the grandchild's socket to
-    //> the relay's client side.
+    //> port to the relay's reverse side and the grandchild's socket to
+    //> the relay's forward side.
     mod mid of Mid {
         it.a :=: top_port
         it.b :=: leaf.link
@@ -98,7 +98,7 @@ mod Stim {
         }
     }
 
-    //> Client end of the stimulus feed; `req` goes out to the
+    //> Forward end of the stimulus feed; `req` goes out to the
     //> grandparent's `top_port`, `rsp` is the response coming back
     //> across both hops.
     forward socket drv of Handshake {

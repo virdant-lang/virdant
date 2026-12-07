@@ -20,11 +20,11 @@ pub mod ZeroClock {
     }
 }
 
-// `link.clk` is an *outward* clock channel (the client drives `outgoing`):
+// `link.clk` is an *outward* clock channel (the forward drives `outgoing`):
 // `ClockOut` hands a clock along but receives none, so it still has
 // zero incoming clock ports.
 pub mod ClockOut {
-    client socket link of ClkBus {
+    forward socket link of ClkBus {
         it.clk := asclock(true)
     }
 }

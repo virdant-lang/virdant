@@ -1,4 +1,4 @@
 kind = "run"
-description = "Two-hop socket chain: client -> middle (one socket of each role) -> server; round-trip transform checked"
+description = "Two-hop socket chain: forward -> middle (one socket of each role) -> reverse; round-trip transform checked"
 cycle_limit = 24
 trace = false

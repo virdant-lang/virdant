@@ -1,8 +1,8 @@
 //! Self-checking `kind = "run"` test for a socket channel of union
 //! type: a `Valid[Word[8]]`-style handshake crossing a socket.
 //!
-//! A client module drives the socket's `outgoing` channel with a sequence
-//! of `@Valid(payload)` beats separated by `@Invalid()` gaps; a server
+//! A forward module drives the socket's `outgoing` channel with a sequence
+//! of `@Valid(payload)` beats separated by `@Invalid()` gaps; a reverse
 //! module samples the channel and latches every valid payload.  The
 //! top folds a per-cycle payload-integrity check into a running
 //! `all_ok`: whenever the previous cycle's beat was `@Valid`, the
@@ -12,14 +12,14 @@
 import virt
 
 //> Handshake channel carrying a union-typed (`Valid[Word[8]]`)
-//> payload from client to server, with a one-bit ready back-channel.
+//> payload from forward to reverse, with a one-bit ready back-channel.
 socket Handshake {
     outgoing data : Valid[Word[8]]
     incoming ready : Bit
 }
 
-//> Client side: drives the union-typed channel from `d` and ignores
-//> the server's `ready`.
+//> Forward side: drives the union-typed channel from `d` and ignores
+//> the reverse side's `ready`.
 mod Sender {
     incoming d : Valid[Word[8]] async
 
@@ -31,7 +31,7 @@ mod Sender {
     }
 }
 
-//> Server side: asserts `ready` and latches each `@Valid(payload)`
+//> Reverse side: asserts `ready` and latches each `@Valid(payload)`
 //> beat into `got`, exported as `last`.
 mod Receiver {
     incoming clock : Clock

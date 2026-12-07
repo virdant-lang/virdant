@@ -1,26 +1,26 @@
 //! Self-checking `kind = "run"` test for `unused` on a socket member.
 //!
-//! A server module implements only part of its socket port: it drives
+//! A reverse module implements only part of its socket port: it drives
 //! the `data` response channel and never consumes the `addr` request
 //! channel, which it suppresses with `unused mem.addr`.  The harness
-//! client drives `addr` through many changing values and asserts that
+//! forward drives `addr` through many changing values and asserts that
 //! the used channel (`data`) still crosses the bulk connect with its
 //! expected value on every cycle.
 
 import virt
 
-//> Socket under test: a memory-style request (`addr`, client to
-//> server) and response (`data`, server to client) pair.
+//> Socket under test: a memory-style request (`addr`, forward to
+//> reverse) and response (`data`, reverse to forward) pair.
 socket Mem {
     outgoing addr : Word[16]
     incoming data : Word[8]
 }
 
-//> Server that drives only some channels of its socket port: `data`
+//> Reverse that drives only some channels of its socket port: `data`
 //> is driven to a fixed value, while `addr` is deliberately ignored
 //> and suppressed with `unused mem.addr`.
 mod Memory {
-    //> Server end of the socket: only the response channel is driven.
+    //> Reverse end of the socket: only the response channel is driven.
     reverse socket mem of Mem {
         it.data := 10w8
     }
@@ -45,7 +45,7 @@ mod Stim {
         }
     }
 
-    //> Client end of the socket under test: `addr` goes out, `data`
+    //> Forward end of the socket under test: `addr` goes out, `data`
     //> comes back.
     forward socket drv of Mem {
         it.addr := count
@@ -64,7 +64,7 @@ mod Stim {
     }
 
     //> True when the used response channel arrived back through the
-    //> bulk connect with the server's fixed value.
+    //> bulk connect with the reverse fixed value.
     wire ok : Bit {
         it := drv.data == 10w8
     }
@@ -107,6 +107,6 @@ pub mod SocketUnusedMemberTest for virt::Virt {
 
     mod dut of Memory
 
-    // The client and server socket ends meet through one bulk connect.
+    // The forward and reverse socket ends meet through one bulk connect.
     stim.drv :=: dut.mem
 }

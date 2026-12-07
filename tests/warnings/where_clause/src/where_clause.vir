@@ -9,7 +9,7 @@
 // CHECK-NOT: Unused
 pub mod Warnings {
     incoming inp : Bit async
-    client socket out of Chan
+    forward socket out of Chan
         where out.req dependson inp
     {
         it.req := true
@@ -22,7 +22,7 @@ pub mod Warnings {
 // CHECK-NOT: Unused
 pub mod Justified {
     incoming inp : Bit async
-    client socket out of Chan
+    forward socket out of Chan
         where it.req dependson inp
     {
         it.req := inp

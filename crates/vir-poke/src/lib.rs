@@ -1010,8 +1010,8 @@ pub fn poke_legal(session: &Session, signal_id: SignalId) -> Result<(), String> 
     if kind == ComponentKind::Net {
         if let Some((role, dir)) = top_socket_channel(session, signal_id) {
             let incoming = match role {
-                SocketRole::Server => dir == ChannelDir::Outgoing,
-                SocketRole::Client => dir == ChannelDir::Incoming,
+                SocketRole::Reverse => dir == ChannelDir::Outgoing,
+                SocketRole::Forward => dir == ChannelDir::Incoming,
             };
             if incoming {
                 return Ok(());

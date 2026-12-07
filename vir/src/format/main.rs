@@ -569,18 +569,16 @@ fn format_vir_text(input: &str) -> String {
         }
         // A declaration line dangling before its clause list continues
         // onto the next line: a socket instance declaration followed by
-        // its `where` clause(s) (`client socket out of Pipe[Bit]`
+        // its `where` clause(s) (`forward socket out of Pipe[Bit]`
         // then `where it.data dependson inp.data`), any line ending
         // in `dependson` with the entry list on the next line, and
         // consecutive `where` clauses of one socket declaration.
-        // (`client`/`forward` and `server`/`reverse` are alternative
-        // spellings of the socket role keywords.)
+        // (`forward` and `reverse` are the canonical spellings of the
+        // socket role keywords.)
         if let LineKind::Other(s) = &kind {
             if s.ends_with("dependson")
                 || s.starts_with("where ")
-                || ((s.starts_with("client socket")
-                    || s.starts_with("server socket")
-                    || s.starts_with("forward socket")
+                || ((s.starts_with("forward socket")
                     || s.starts_with("reverse socket"))
                     && !s.contains("where"))
             {

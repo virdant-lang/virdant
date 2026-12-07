@@ -78,7 +78,7 @@ structure — mirroring a module's clock rules (see ./driver-blocks.md):
   `async` accepts drivers from any domain.
 * With **exactly one** `Clock` channel, every other channel is implicitly
   `on` it: all channels live on the one clock. The instantiating module
-  binds that channel (`it.clk := clock`); a client-side `Clock` channel
+  binds that channel (`it.clk := clock`); a forward-side `Clock` channel
   needs a `where it.clk dependson ...` clause like any driven channel.
 * With **zero** `Clock` channels, every other channel is clock-flexible:
   it resolves to the clock of whichever module drives or reads it.
@@ -94,10 +94,10 @@ socket Clocked {
     incoming data : Word[8]
 }
 
-pub mod SyncClient {
+pub mod SyncForward {
     incoming clock : Clock
 
-    client socket link of Clocked
+    forward socket link of Clocked
         where it.clk dependson clock
     {
         it.clk := clock
@@ -108,10 +108,10 @@ pub mod SyncClient {
     }
 }
 
-pub mod ClockedServer {
+pub mod ClockedReverse {
     // The only clock of this module is the received `link.clk`,
     // so `count` is clocked by it without an `on` clause.
-    server socket link of Clocked {
+    reverse socket link of Clocked {
         it.data := count
     }
 
@@ -122,7 +122,7 @@ pub mod ClockedServer {
 ```
 
 A `Clock`-typed channel *received* by the module (an `outgoing` channel of a
-reverse/server socket instance) is an incoming clock port of the module — it
+reverse socket instance) is an incoming clock port of the module — it
 counts toward the module's clock count and can clock its registers directly.
 
 ## Socket driver blocks (it-blocks)

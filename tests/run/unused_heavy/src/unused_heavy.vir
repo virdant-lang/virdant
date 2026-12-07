@@ -2,7 +2,7 @@
 //!
 //! The harness carries many unused wires, unused outgoing ports of an
 //! instance, and unused socket channels on *both* socket directions
-//! (a server ignoring a request channel at module scope, and a client
+//! (a reverse ignoring a request channel at module scope, and a forward
 //! ignoring a response channel inside its socket driver block), each
 //! suppressed with its own `unused` declaration.  Alongside all of
 //! that, the used channels and ports are checked on every cycle: the
@@ -12,8 +12,8 @@
 
 import virt
 
-//> Socket under test: two client-to-server request channels (`addr`
-//> and `sel`) and two server-to-client response channels (`rsp` and
+//> Socket under test: two forward-to-reverse request channels (`addr`
+//> and `sel`) and two reverse-to-forward response channels (`rsp` and
 //> `aux`), so that each side has a channel to ignore.
 socket Bus {
     outgoing addr : Word[8]
@@ -22,12 +22,12 @@ socket Bus {
     incoming aux : Word[4] dependson addr
 }
 
-//> Server side of the socket under test: answers `addr` with a
+//> Reverse side of the socket under test: answers `addr` with a
 //> channel-distinct transform and drives `aux`; the `sel` request
 //> channel is deliberately never consumed and suppressed with
 //> `unused link.sel`.
 mod Peer {
-    //> Server end of the socket: both response channels are driven.
+    //> Reverse end of the socket: both response channels are driven.
     reverse socket link of Bus {
         it.rsp := rsp
         it.aux := addr_low
@@ -42,7 +42,7 @@ mod Peer {
         it := link.addr + 1w8
     }
 
-    //> The ignored-by-client response: the low nibble of `addr`.
+    //> The ignored-by-forward response: the low nibble of `addr`.
     wire addr_low : Word[4] {
         it := link.addr[4..0]
     }
@@ -68,7 +68,7 @@ mod Extras {
     }
 }
 
-//> Self-checking harness: owns the client end of the socket under
+//> Self-checking harness: owns the forward end of the socket under
 //> test, the helper instance, and many unused wires; checks the used
 //> behavior on every cycle.
 mod Stim {
@@ -90,7 +90,7 @@ mod Stim {
         unused it.spare_b
     }
 
-    //> Client end of the socket under test: both request channels go
+    //> Forward end of the socket under test: both request channels go
     //> out, `rsp` comes back and is checked, `aux` is ignored with
     //> `unused it.aux` inside the driver block.
     forward socket link of Bus {
@@ -109,7 +109,7 @@ mod Stim {
         }
     }
 
-    //> Request selector bit, toggling every cycle; the server ignores
+    //> Request selector bit, toggling every cycle; the reverse ignores
     //> it, so it must never influence the response.
     reg sel : Bit {
         initial it <= false
@@ -120,7 +120,7 @@ mod Stim {
         }
     }
 
-    //> The used response channel must carry the server's transform of
+    //> The used response channel must carry the reverse transform of
     //> `addr` on every cycle.
     wire ok_rsp : Bit {
         it := link.rsp == addr + 1w8
@@ -204,9 +204,9 @@ pub mod UnusedHeavyTest for virt::Virt {
         it.clock := clock
     }
 
-    //> Server peer of the socket under test.
+    //> Reverse peer of the socket under test.
     mod peer of Peer
 
-    // The client and server socket ends meet through one bulk connect.
+    // The forward and reverse socket ends meet through one bulk connect.
     stim.link :=: peer.link
 }

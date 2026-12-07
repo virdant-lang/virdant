@@ -5,7 +5,7 @@
 // declarations, socket obligations, and the declarations of submodule
 // instances.  A cycle is an error even when no actual comb path
 // exists today, because a designer must be free to make any declared
-// dependency actual without breaking clients.
+// dependency actual without breaking forward.
 
 // A two-module cycle composed from the submodule declarations and the
 // parent's glue drivers.
@@ -58,8 +58,8 @@ mod LoopC {
 }
 
 // A socket-link cycle: both sides of the socket declare same-cycle
-// response (`outgoing req dependson ack` for the client, `incoming ack
-// dependson req` for the server), which composes into a cycle at the
+// response (`outgoing req dependson ack` for the forward, `incoming ack
+// dependson req` for the reverse), which composes into a cycle at the
 // module containing both instances.
 //
 // Because the link alone drives every channel, the socketdef's

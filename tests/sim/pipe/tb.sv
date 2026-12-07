@@ -1,9 +1,9 @@
 `timescale 10ns/1ns
 
 // Drives the builtin generic Pipe[T] socket end-to-end:
-//   * the client's `@Valid(d)` payload appears combinationally on the
-//     server side (unwrapped by Top) at each argument's width,
-//   * the server's `ready` flows back to the client,
+//   * the forward side's `@Valid(d)` payload appears combinationally on the
+//     reverse side (unwrapped by Top) at each argument's width,
+//   * the reverse side's `ready` flows back to the forward side,
 //   * the payloads follow input changes (combinational through `:=:`).
 module Tb;
     reg  [7:0] a8 = 8'hA5;
@@ -28,11 +28,11 @@ module Tb;
 
     initial begin
         #0.1;
-        if (ready8 !== 1'b1) $fatal(1, "ready8: server ready must flow back to the client");
-        if (valid8 !== 1'b1) $fatal(1, "valid8: server must see @Valid");
+        if (ready8 !== 1'b1) $fatal(1, "ready8: reverse-side ready must flow back to the forward side");
+        if (valid8 !== 1'b1) $fatal(1, "valid8: reverse side must see @Valid");
         if (data8 !== 8'hA5) $fatal(1, "data8: payload must pass through Pipe[Word[8]]");
-        if (ready4 !== 1'b1) $fatal(1, "ready4: server ready must flow back to the client");
-        if (valid4 !== 1'b1) $fatal(1, "valid4: server must see @Valid");
+        if (ready4 !== 1'b1) $fatal(1, "ready4: reverse-side ready must flow back to the forward side");
+        if (valid4 !== 1'b1) $fatal(1, "valid4: reverse side must see @Valid");
         if (data4 !== 4'h3)  $fatal(1, "data4: payload must pass through Pipe[Word[4]]");
 
         // The pipes are combinational: new payloads must flow through.

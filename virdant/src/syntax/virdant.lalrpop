@@ -659,21 +659,17 @@ ItBlock: AstNodeId = {
     }
 }
 
-/// Alternative spellings: `client` may be written `forward`, and
-/// `server` may be written `reverse`.
-ClientKw: () = {
-    "client" => (),
+ForwardKw: () = {
     "forward" => (),
 }
 
-ServerKw: () = {
-    "server" => (),
+ReverseKw: () = {
     "reverse" => (),
 }
 
 ModDefStmtSocket: AstNodeId = {
-    <docstring:DocString?> <annotations:Annotations> <ll:@L> ClientKw "socket" <name:Ident> "of" <ofness:Ofness> <args:GenericsParams?> <it:ItBlock?> <where_:WhereClause?> <rr:@R> => {
-        let payload = AstNodePayload::Socket(payload::Socket { name: name.text, name_span: name.span, role: SocketRole::Client, doc_string: docstring });
+    <docstring:DocString?> <annotations:Annotations> <ll:@L> ForwardKw "socket" <name:Ident> "of" <ofness:Ofness> <args:GenericsParams?> <it:ItBlock?> <where_:WhereClause?> <rr:@R> => {
+        let payload = AstNodePayload::Socket(payload::Socket { name: name.text, name_span: name.span, role: SocketRole::Forward, doc_string: docstring });
         let span = parser.record_span(ll, rr);
         let num_children: u16 = 1u16 + 1u16
             + if args.is_none() { 0u16 } else { 1u16 }
@@ -682,8 +678,8 @@ ModDefStmtSocket: AstNodeId = {
 
         parser.add_node(payload, span, num_children)
     },
-    <docstring:DocString?> <annotations:Annotations> <ll:@L> ServerKw "socket" <name:Ident> "of" <ofness:Ofness> <args:GenericsParams?> <it:ItBlock?> <where_:WhereClause?> <rr:@R> => {
-        let payload = AstNodePayload::Socket(payload::Socket { name: name.text, name_span: name.span, role: SocketRole::Server, doc_string: docstring });
+    <docstring:DocString?> <annotations:Annotations> <ll:@L> ReverseKw "socket" <name:Ident> "of" <ofness:Ofness> <args:GenericsParams?> <it:ItBlock?> <where_:WhereClause?> <rr:@R> => {
+        let payload = AstNodePayload::Socket(payload::Socket { name: name.text, name_span: name.span, role: SocketRole::Reverse, doc_string: docstring });
         let span = parser.record_span(ll, rr);
         let num_children: u16 = 1u16 + 1u16
             + if args.is_none() { 0u16 } else { 1u16 }
@@ -695,8 +691,8 @@ ModDefStmtSocket: AstNodeId = {
     // A `where` clause may also precede the driver block: it reads
     // better before the `{ ... }` it annotates, and the two are
     // unambiguous (`where` starts a clause, `{` starts a block).
-    <docstring:DocString?> <annotations:Annotations> <ll:@L> ClientKw "socket" <name:Ident> "of" <ofness:Ofness> <args:GenericsParams?> <where_:WhereClause> <it:ItBlock> <rr:@R> => {
-        let payload = AstNodePayload::Socket(payload::Socket { name: name.text, name_span: name.span, role: SocketRole::Client, doc_string: docstring });
+    <docstring:DocString?> <annotations:Annotations> <ll:@L> ForwardKw "socket" <name:Ident> "of" <ofness:Ofness> <args:GenericsParams?> <where_:WhereClause> <it:ItBlock> <rr:@R> => {
+        let payload = AstNodePayload::Socket(payload::Socket { name: name.text, name_span: name.span, role: SocketRole::Forward, doc_string: docstring });
         let span = parser.record_span(ll, rr);
         let num_children: u16 = 1u16 + 1u16
             + if args.is_none() { 0u16 } else { 1u16 }
@@ -705,8 +701,8 @@ ModDefStmtSocket: AstNodeId = {
 
         parser.add_node(payload, span, num_children)
     },
-    <docstring:DocString?> <annotations:Annotations> <ll:@L> ServerKw "socket" <name:Ident> "of" <ofness:Ofness> <args:GenericsParams?> <where_:WhereClause> <it:ItBlock> <rr:@R> => {
-        let payload = AstNodePayload::Socket(payload::Socket { name: name.text, name_span: name.span, role: SocketRole::Server, doc_string: docstring });
+    <docstring:DocString?> <annotations:Annotations> <ll:@L> ReverseKw "socket" <name:Ident> "of" <ofness:Ofness> <args:GenericsParams?> <where_:WhereClause> <it:ItBlock> <rr:@R> => {
+        let payload = AstNodePayload::Socket(payload::Socket { name: name.text, name_span: name.span, role: SocketRole::Reverse, doc_string: docstring });
         let span = parser.record_span(ll, rr);
         let num_children: u16 = 1u16 + 1u16
             + if args.is_none() { 0u16 } else { 1u16 }
@@ -1523,8 +1519,6 @@ extern {
         "async" => Token::KwAsync,
         "of" => Token::KwOf,
         "socket" => Token::KwSocket,
-        "client" => Token::KwClient,
-        "server" => Token::KwServer,
         "forward" => Token::KwForward,
         "reverse" => Token::KwReverse,
         "if" => Token::KwIf,

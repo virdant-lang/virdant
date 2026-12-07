@@ -2,11 +2,11 @@
 //! type: field-wise integrity across a socket.
 //!
 //! `Chan` carries two struct-typed channels: a `Req` outgoing channel
-//! (client -> server) and a `Resp` incoming channel (server -> client).
-//! The client streams four request vectors through the socket; the
-//! server reads the request's fields (`a`, `b`), computes
+//! (forward -> reverse) and a `Resp` incoming channel (reverse -> forward).
+//! The forward streams four request vectors through the socket; the
+//! reverse reads the request's fields (`a`, `b`), computes
 //! `sum = a + b` and `eq = a == b` into a response struct, and sends
-//! it back.  The client checks each response field against the golden
+//! it back.  The forward checks each response field against the golden
 //! value derived from the request fields it sent, so every field of
 //! both struct channels must cross the socket intact for the test to
 //! pass.
@@ -28,7 +28,7 @@ struct type Req {
 }
 
 //> Response carried on the incoming channel: `sum = a + b` and `eq`
-//> from the server.
+//> from the reverse.
 struct type Resp {
     sum : Word[5]
     eq : Bit
@@ -40,12 +40,12 @@ socket Chan {
     incoming resp : Resp dependson req
 }
 
-//> Server endpoint: reads the request's fields, responds field-wise.
+//> Reverse endpoint: reads the request's fields, responds field-wise.
 mod Server {
     //> Primary clock.
     incoming clock : Clock
 
-    //> Server side of the struct-channel socket.  The response is
+    //> Reverse side of the struct-channel socket.  The response is
     //> computed from the incoming request's fields: `sum` is the
     //> 5-bit sum of `a` and `b`, `eq` their equality.
     reverse socket chan of Chan {
@@ -56,7 +56,7 @@ mod Server {
     }
 }
 
-//> Client endpoint and self-checking harness: drives four request
+//> Forward endpoint and self-checking harness: drives four request
 //> vectors and checks the response fields against golden values.
 mod Stim {
     //> Primary clock.
@@ -72,7 +72,7 @@ mod Stim {
         }
     }
 
-    //> Client side of the struct-channel socket.  The request struct
+    //> Forward side of the struct-channel socket.  The request struct
     //> register is driven out whole; its value steps through the four
     //> vectors below, one per cycle.
     forward socket chan of Chan {
@@ -119,7 +119,7 @@ mod Stim {
     }
 
     //> Golden response fields derived from the request fields the
-    //> client is sending this cycle.
+    //> forward is sending this cycle.
     wire golden_sum : Word[5] {
         it := word(false, req->a) + word(false, req->b)
     }

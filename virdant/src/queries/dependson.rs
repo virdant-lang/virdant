@@ -64,8 +64,8 @@ pub struct DependsonAnalysis {
     declared_edges: Vec<(BString, BString)>,
 
     /// Local socket-obligation edges: for each socket instance in the
-    /// module instantiated in its driving role (`client` for `outgoing`
-    /// channels, `server` for `incoming` channels), the channels with
+    /// module instantiated in its driving role (`forward` for `outgoing`
+    /// channels, `reverse` for `incoming` channels), the channels with
     /// declared lists yield `(drive path, read path)` edges. See the
     /// module-level docs for why these obligations never produce a
     /// unused warning.
@@ -73,7 +73,7 @@ pub struct DependsonAnalysis {
 
     /// Local edges declared by `where` clauses on the module's own
     /// socket instance declarations:
-    /// `client socket c of Pipe[T] where it.data dependson inp.data`.
+    /// `forward socket c of Pipe[T] where it.data dependson inp.data`.
     /// `(drive path, incoming path)`, both module-local. The entry may
     /// be a receiving channel of the same socket or of another socket,
     /// or a plain `incoming` port. Like port `dependson` lists, these
@@ -409,8 +409,8 @@ pub(crate) fn socketdef_channel_decls(
 /// at the top level of `ast` (the module's own namespace).
 ///
 /// A socketdef channel's `dependson` list applies when the socket is
-/// instantiated in the channel's driving role: `client` for `outgoing`
-/// channels, `server` for `incoming` channels.  The obligation is on the
+/// instantiated in the channel's driving role: `forward` for `outgoing`
+/// channels, `reverse` for `incoming` channels.  The obligation is on the
 /// *containing* module: its drive on the channel may depend on its
 /// reads of the declared opposite-direction channels.  In the
 /// receiving role the list is inert.
@@ -504,7 +504,7 @@ fn collect_socket_obligations_for(
 fn drives_channel(role: SocketRole, dir: ChannelDir) -> bool {
     matches!(
         (role, dir),
-        (SocketRole::Client, ChannelDir::Outgoing) | (SocketRole::Server, ChannelDir::Incoming)
+        (SocketRole::Forward, ChannelDir::Outgoing) | (SocketRole::Reverse, ChannelDir::Incoming)
     )
 }
 
@@ -571,13 +571,13 @@ fn where_entry_is_legal(
 /// socketdef's combinational guarantees:
 ///
 /// ```virdant
-/// client socket out of Pipe[Bit]
+/// forward socket out of Pipe[Bit]
 ///     where it.data dependson inp.data, some_enable
 /// ```
 ///
 /// The carrier (`it.<CH>`, or `<SOCKET>.<CH>`, which warns in favor of
 /// `it`) must be a *driven* channel of the attached socket instance
-/// (`client` + `outgoing`, or `server` + `incoming`).  Each entry must resolve
+/// (`forward` + `outgoing`, or `reverse` + `incoming`).  Each entry must resolve
 /// to an incoming component of the module (see
 /// `where_entry_is_legal`).  Only validated edges are recorded; the
 /// same edge may legitimately duplicate a socketdef obligation (a
@@ -701,8 +701,8 @@ fn collect_where_edges_for(
             };
             if !drives_channel(socket.role, decl.dir) {
                 let (drives, drives_word, receive_word) = match socket.role {
-                    SocketRole::Client => ("client", "outgoing", "incoming"),
-                    SocketRole::Server => ("server", "incoming", "outgoing"),
+                    SocketRole::Forward => ("forward", "outgoing", "incoming"),
+                    SocketRole::Reverse => ("reverse", "incoming", "outgoing"),
                 };
                 diagnostics.push(Diagnostic::new(
                     carrier_node.region(),
@@ -1225,7 +1225,7 @@ fn own_incoming_universe(
 /// channel names, prefixed with the instance name) plus the targets of
 /// the socket statement's `where` clauses (already module-local
 /// paths).  A channel is in its driving role when the socket is
-/// instantiated as `client` and the channel is `outgoing`, or as `server`
+/// instantiated as `forward` and the channel is `outgoing`, or as `reverse`
 /// and the channel is `incoming`.
 fn own_socket_drives(
     builder: &mut Builder,

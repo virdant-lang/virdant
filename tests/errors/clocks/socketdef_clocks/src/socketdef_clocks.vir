@@ -32,7 +32,7 @@ pub mod ConflictUser {
     incoming clk_b : Clock
     incoming a_in : Word[4] on clk_a
 
-    client socket link of Flex
+    forward socket link of Flex
         where it.req dependson a_in
     {
         it.req := a_in

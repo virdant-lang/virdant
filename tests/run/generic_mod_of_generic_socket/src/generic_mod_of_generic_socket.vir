@@ -1,6 +1,6 @@
 // A `kind = "run"` self-checking test for a generic module whose
-// socket port is itself generic in the same parameter: a client-side
-// and a server-side generic module each carry a socket port of the
+// socket port is itself generic in the same parameter: a forward-side
+// and a reverse-side generic module each carry a socket port of the
 // generic socket `Chan[W]`, are instantiated at two type arguments
 // (`Word[8]` and `Word[4]`) in one top, wired with `:=:`, and the data
 // is asserted end-to-end against a vector table.  The simulator exits
@@ -15,12 +15,12 @@ socket Chan[T : Type] {
     incoming rsp : T dependson req
 }
 
-//> A generic module with a client socket port of the generic socket
+//> A generic module with a forward socket port of the generic socket
 //> `Chan[W]`, generic in the same parameter `W`.  It drives `req`
 //> combinationally from `d`.
 mod Producer[W : Type] {
     incoming d : W async
-    client socket link of Chan[W]
+    forward socket link of Chan[W]
         where it.req dependson d
     {
         it.req := d
@@ -28,7 +28,7 @@ mod Producer[W : Type] {
     unused link.rsp
 }
 
-//> A generic module with a server socket port of the generic socket
+//> A generic module with a reverse socket port of the generic socket
 //> `Chan[W]`, generic in the same parameter `W`.  It echoes `req`
 //> straight back on `rsp`.
 mod Echo[W : Type] {

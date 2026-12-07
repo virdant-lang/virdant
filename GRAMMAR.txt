@@ -150,19 +150,15 @@ ModDefStmtInstance := DocString? Annotations "mod" Ident "of" Ofness GenericsPar
 
 ItBlock := ModDefStmtBlock
 
-ClientKw :=
-      "client"
-    | "forward"
+ForwardKw := "forward"
 
-ServerKw :=
-      "server"
-    | "reverse"
+ReverseKw := "reverse"
 
 ModDefStmtSocket :=
-      DocString? Annotations ClientKw "socket" Ident "of" Ofness GenericsParams? ItBlock? WhereClause?
-    | DocString? Annotations ServerKw "socket" Ident "of" Ofness GenericsParams? ItBlock? WhereClause?
-    | DocString? Annotations ClientKw "socket" Ident "of" Ofness GenericsParams? WhereClause ItBlock
-    | DocString? Annotations ServerKw "socket" Ident "of" Ofness GenericsParams? WhereClause ItBlock
+      DocString? Annotations ForwardKw "socket" Ident "of" Ofness GenericsParams? ItBlock? WhereClause?
+    | DocString? Annotations ReverseKw "socket" Ident "of" Ofness GenericsParams? ItBlock? WhereClause?
+    | DocString? Annotations ForwardKw "socket" Ident "of" Ofness GenericsParams? WhereClause ItBlock
+    | DocString? Annotations ReverseKw "socket" Ident "of" Ofness GenericsParams? WhereClause ItBlock
 
 WhereClause := WhereClauseList
 
@@ -445,7 +441,6 @@ Tokens:
   "async"
   "builtin"
   "bus"
-  "client"
   "default"
   "dependson"
   "dontcare"
@@ -473,7 +468,6 @@ Tokens:
   "pub"
   "reg"
   "reverse"
-  "server"
   "socket"
   "struct"
   "tap"

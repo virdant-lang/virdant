@@ -1,7 +1,7 @@
 import virt
 
-//> Four-channel socket: two client-out/server-in request channels
-//> and two server-out/client-in response channels.  Each channel
+//> Four-channel socket: two forward-out/reverse-in request channels
+//> and two reverse-out/forward-in response channels.  Each channel
 //> carries its own stream so that swapping any two of the four wires
 //> breaks at least one check.
 socket Quad {
@@ -11,7 +11,7 @@ socket Quad {
     incoming rsp_b : Word[8] dependson req_b
 }
 
-//> Server side: answers each request channel with a channel-distinct
+//> Reverse side: answers each request channel with a channel-distinct
 //> transform (`+1` on `req_a`, `+2` on `req_b`) so the two responses
 //> are never interchangeable.
 mod QuadServer {
@@ -22,7 +22,7 @@ mod QuadServer {
 }
 
 //> Self-checking harness: drives the two request channels through the
-//> client socket and checks both responses coming back.
+//> forward socket and checks both responses coming back.
 mod Stim {
     //> Primary clock.
     incoming clock : Clock
@@ -37,7 +37,7 @@ mod Stim {
         }
     }
 
-    //> Client end of the socket under test: `req_a` and `req_b` go out,
+    //> Forward end of the socket under test: `req_a` and `req_b` go out,
     //> `rsp_a` and `rsp_b` come back.
     forward socket drv of Quad {
         it.req_a := req_a
@@ -109,7 +109,7 @@ pub mod SocketMultiChannelTest for virt::Virt {
 
     mod dut of QuadServer
 
-    // The four-channel socket crosses between harness and server
+    // The four-channel socket crosses between harness and reverse
     // through one bulk connect.
     stim.drv :=: dut.link
 }

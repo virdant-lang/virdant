@@ -1168,8 +1168,8 @@ fn render_moddef_page_with_sidebar(
     for child in node.children() {
         if let AstNodePayload::Socket(socket) = child.payload() {
             let role_str = match socket.role {
-                virdant::common::SocketRole::Client => "client",
-                virdant::common::SocketRole::Server => "server",
+                virdant::common::SocketRole::Forward => "forward",
+                virdant::common::SocketRole::Reverse => "reverse",
             };
             let ofness_node = child.child(1);
             let AstNodePayload::Ofness(ofness) = ofness_node.payload() else {

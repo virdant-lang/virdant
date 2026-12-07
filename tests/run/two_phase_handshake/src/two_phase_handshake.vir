@@ -22,9 +22,9 @@
 
 import virt
 
-//> 2-phase handshake socket.  The client (producer) drives the
+//> 2-phase handshake socket.  The forward (producer) drives the
 //> request line, toggling it once per transfer, and the payload,
-//> stable while a transfer is in flight.  The server (consumer)
+//> stable while a transfer is in flight.  The reverse (consumer)
 //> answers by toggling `ack` once per sampled transfer.  The link is
 //> idle exactly when `req == ack`.
 socket TwoPhase {

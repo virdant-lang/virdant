@@ -60,7 +60,7 @@ pub struct ElaboratedSocket {
     /// The socket definition symbol (e.g., `Mem`).
     #[allow(dead_code)]
     socketdef: SymbolId,
-    /// Client or Server.
+    /// Forward or Reverse.
     role: SocketRole,
     /// Fully-qualified path prefix (e.g., `top.core.mem`).
     prefix: BString,
@@ -557,7 +557,7 @@ fn elaborate_module(
 
                 // Each channel of the socketdef becomes an elaborated
                 // component at `{prefix}.{instance}.{channel}`.  The
-                // side this module drives (client outgoing / server incoming)
+                // side this module drives (forward outgoing / reverse incoming)
                 // takes its driver from this module's driver analysis;
                 // the other side is driven by its peer through the
                 // `:=:` connection (resolved below via `connects`).

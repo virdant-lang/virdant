@@ -3,13 +3,13 @@
 // `:=:` on mono sockets, and driven end-to-end through the generated
 // Verilog (see tb.sv).
 //
-// The testbench checks that the client's `@Valid(d)` payload passes
+// The testbench checks that the forward side's `@Valid(d)` payload passes
 // combinationally through the connection at each argument's width,
-// and that the server's `ready` flows back to the client.
+// and that the reverse side's `ready` flows back to the forward side.
 
 // A producer: pushes a `Valid` payload into its end of the pipe.
-mod Client[W : Type] {
-    // The payload the client pushes into the pipe.
+mod Forward[W : Type] {
+    // The payload the forward side pushes into the pipe.
     incoming d : W async
 
     forward socket pipe of Pipe[W]
@@ -18,18 +18,18 @@ mod Client[W : Type] {
         it.data := @Valid(d)
     }
 
-    // The server's readiness, received back through the pipe.
+    // The reverse side's readiness, received back through the pipe.
     outgoing ready : Bit async
     ready := pipe.ready
 }
 
 // A consumer: asserts readiness and forwards the received payload.
-mod Server[W : Type] {
+mod Reverse[W : Type] {
     reverse socket pipe of Pipe[W] {
         it.ready := true
     }
 
-    // The payload received from the client, forwarded verbatim.
+    // The payload received from the forward side, forwarded verbatim.
     outgoing data : Valid[W] async
     data := pipe.data
 }
@@ -38,17 +38,17 @@ pub mod Top {
     incoming a8 : Word[8]
     incoming a4 : Word[4]
 
-    mod c8 of Client[Word[8]] {
+    mod c8 of Forward[Word[8]] {
         it.d := a8
     }
-    mod s8 of Server[Word[8]] {
+    mod s8 of Reverse[Word[8]] {
         c8.pipe :=: it.pipe
     }
 
-    mod c4 of Client[Word[4]] {
+    mod c4 of Forward[Word[4]] {
         it.d := a4
     }
-    mod s4 of Server[Word[4]] {
+    mod s4 of Reverse[Word[4]] {
         c4.pipe :=: it.pipe
     }
 
@@ -59,12 +59,12 @@ pub mod Top {
     outgoing valid4 : Bit
     outgoing data4 : Word[4]
 
-    // The server's `ready` flows back to the client through the
+    // The reverse side's `ready` flows back to the forward side through the
     // connection.
     ready8 := c8.ready
     ready4 := c4.ready
 
-    // The client's payload appears on the server side, unwrapped here
+    // The forward side's payload appears on the reverse side, unwrapped here
     // where the type arguments are concrete.
     valid8 := match s8.data {
         with @Valid(?) => true

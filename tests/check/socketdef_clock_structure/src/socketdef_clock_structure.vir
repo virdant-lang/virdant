@@ -16,7 +16,7 @@ socket Flex {
     incoming rsp : Word[8]
 }
 
-//> Client end of the flexible socket: drives `req` from a clocked reg
+//> Forward end of the flexible socket: drives `req` from a clocked reg
 //> and reads `rsp` back into one — the flexible instance resolves to
 //> this module's clock.
 pub mod FlexClient {
@@ -27,7 +27,7 @@ pub mod FlexClient {
         it <= it + 1w8
     }
 
-    client socket link of Flex {
+    forward socket link of Flex {
         it.req := count
     }
 
@@ -39,7 +39,7 @@ pub mod FlexClient {
     unused seen
 }
 
-//> Server end of the flexible socket: same resolution from the other
+//> Reverse end of the flexible socket: same resolution from the other
 //> side of the link.
 pub mod FlexServer {
     incoming clock : Clock
@@ -49,15 +49,15 @@ pub mod FlexServer {
         it <= it + 1w8
     }
 
-    server socket link of Flex {
+    reverse socket link of Flex {
         unused it.req
         it.rsp := count
     }
 }
 
-//> One Clock channel: `data` is implicitly `on` it.  The client binds
-//> the channel to its own clock (`it.clk := clock`), so the client's
-//> clocked logic and the socket share one domain; the server's only
+//> One Clock channel: `data` is implicitly `on` it.  The forward binds
+//> the channel to its own clock (`it.clk := clock`), so the forward
+//> clocked logic and the socket share one domain; the reverse only
 //> clock is the received `link.clk`, so its logic does too.
 socket Clocked {
     outgoing clk : Clock
@@ -72,7 +72,7 @@ pub mod SyncClient {
         it <= it + 1w8
     }
 
-    client socket link of Clocked
+    forward socket link of Clocked
         where it.clk dependson clock
     {
         it.clk := clock
@@ -87,7 +87,7 @@ pub mod SyncClient {
 }
 
 pub mod ClockedServer {
-    server socket link of Clocked {
+    reverse socket link of Clocked {
         it.data := count
     }
 
@@ -108,7 +108,7 @@ pub mod MixedUser {
     incoming clk_a : Clock
     incoming clk_b : Clock
 
-    client socket link of Mixed
+    forward socket link of Mixed
         where it.clk dependson clk_a
     {
         it.clk := clk_a

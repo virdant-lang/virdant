@@ -6,7 +6,7 @@
 //   Bus[Word[8], Word[4]]  — request Word[8], response Word[4]
 //   Bus[Word[4], Word[8]]  — request Word[4], response Word[8]
 //
-// A client mod drives `req` from a vector; a server mod responds on
+// A forward mod drives `req` from a vector; a reverse mod responds on
 // `rsp` (low nibble, or zero-extended, depending on the direction).
 // Both directions are wired through `:=:` and the data that comes back
 // is checked against a golden value.  The simulator exits with code 0
@@ -22,11 +22,11 @@ socket Bus[A : Type, B : Type] {
     incoming rsp : B dependson req
 }
 
-//> Client side of the wide-request instantiation: drives an 8-bit
+//> Forward side of the wide-request instantiation: drives an 8-bit
 //> request and ignores the 4-bit response.
 mod Req8to4 {
     incoming d : Word[8] async
-    client socket busif of Bus[Word[8], Word[4]]
+    forward socket busif of Bus[Word[8], Word[4]]
         where it.req dependson d
     {
         it.req := d
@@ -34,7 +34,7 @@ mod Req8to4 {
     unused busif.rsp
 }
 
-//> Server side of the wide-request instantiation: answers an 8-bit
+//> Reverse side of the wide-request instantiation: answers an 8-bit
 //> request with its low nibble on the 4-bit response channel.
 mod Rsp8to4 {
     reverse socket busif of Bus[Word[8], Word[4]] {
@@ -42,11 +42,11 @@ mod Rsp8to4 {
     }
 }
 
-//> Client side of the narrow-request instantiation: drives a 4-bit
+//> Forward side of the narrow-request instantiation: drives a 4-bit
 //> request and ignores the 8-bit response.
 mod Req4to8 {
     incoming d : Word[4] async
-    client socket busif of Bus[Word[4], Word[8]]
+    forward socket busif of Bus[Word[4], Word[8]]
         where it.req dependson d
     {
         it.req := d
@@ -54,7 +54,7 @@ mod Req4to8 {
     unused busif.rsp
 }
 
-//> Server side of the narrow-request instantiation: answers a 4-bit
+//> Reverse side of the narrow-request instantiation: answers a 4-bit
 //> request with its zero-extended value on the 8-bit response channel.
 mod Rsp4to8 {
     reverse socket busif of Bus[Word[4], Word[8]] {

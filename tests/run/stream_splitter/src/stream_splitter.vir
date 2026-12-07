@@ -16,13 +16,13 @@ import virt
 
 //> A purely combinational forwarder needs a same-cycle response in
 //> both directions, which cannot live in one socketdef: declared in
-//> both directions, any client/server `:=:` link of the socket would
+//> both directions, any forward/reverse `:=:` link of the socket would
 //> compose into a cycle in the `dependson` relation.  So the input side
 //> and the output side get separate sockets, each declaring one
 //> direction.
 //>
 //> (Distinct names are also required: an unqualified `Pipe` resolves to
-//> the builtin, which deliberately declares only the server-side
+//> the builtin, which deliberately declares only the reverse-side
 //> obligation.)
 //>
 //> Input side: the producer drives `data`; the splitter's `ready` may

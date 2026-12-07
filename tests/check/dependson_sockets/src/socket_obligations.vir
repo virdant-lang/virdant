@@ -1,25 +1,25 @@
 // Socket channels may declare `dependson` too.  A list on a `outgoing`
-// channel applies when the socket is instantiated as a `client`, and a
-// list on a `incoming` channel as a `server`; it places the same
+// channel applies when the socket is instantiated as a `forward`, and a
+// list on a `incoming` channel as a `reverse`; it places the same
 // obligation on the containing module as if the `dependson` were
 // declared on the resulting port.  In the receiving role the list is
 // inert.
 
-// The server's acknowledgement may combinationally depend on its
+// The reverse acknowledgement may combinationally depend on its
 // reads of the request channel.
 socket Respond {
     outgoing req : Bit
     incoming ack : Bit dependson req
 }
 
-// The client's request may combinationally depend on its reads of the
+// The forward request may combinationally depend on its reads of the
 // response channel.
 socket Wish {
     outgoing req : Bit dependson ack
     incoming ack : Bit
 }
 
-// The server obligation is satisfied: `it.ack` really does depend on
+// The reverse obligation is satisfied: `it.ack` really does depend on
 // `it.req`.
 mod Server {
     reverse socket s of Respond {
@@ -27,7 +27,7 @@ mod Server {
     }
 }
 
-// The client obligation is declared even though the drive does not
+// The forward obligation is declared even though the drive does not
 // actually read `ack` today: socket obligations are exempt from the
 // unused warning ( Wishbone and TL support arbitrary delays).
 mod Client {
@@ -38,8 +38,8 @@ mod Client {
 }
 
 // In the receiving role, a list is inert: `Respond`'s `incoming ack`
-// list says nothing about a `client` instantiation, and `Wish`'s
-// `outgoing req` list says nothing about a `server` instantiation.
+// list says nothing about a `forward` instantiation, and `Wish`'s
+// `outgoing req` list says nothing about a `reverse` instantiation.
 mod InertServer {
     reverse socket w of Wish {
         it.ack := true

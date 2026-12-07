@@ -38,7 +38,7 @@ pub mod DualDomain {
 pub mod PortAndSocket {
     incoming clock : Clock
 
-    server socket link of ClkBus
+    reverse socket link of ClkBus
     unused link.clk
 
     reg data_buf : Word[8] on clock {

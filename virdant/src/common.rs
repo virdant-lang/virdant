@@ -51,8 +51,8 @@ pub enum Strength {
 
 #[derive(Copy, Clone, PartialEq, Eq, Debug, Hash)]
 pub enum SocketRole {
-    Client,
-    Server,
+    Forward,
+    Reverse,
 }
 
 #[derive(Copy, Clone, PartialEq, Eq, Debug, Hash)]

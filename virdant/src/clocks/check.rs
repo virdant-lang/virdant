@@ -1075,7 +1075,7 @@ fn contains_submodule(node: &AstNode<'_>) -> bool {
 }
 
 /// Whether any statement of the mod def (recursively) instantiates a
-/// socket (`client socket foo of Bar`).
+/// socket (`forward socket foo of Bar`).
 fn contains_socket(node: &AstNode<'_>) -> bool {
     if matches!(node.payload(), AstNodePayload::Socket(_)) {
         return true;

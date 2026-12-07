@@ -233,7 +233,7 @@ fn collect_driver_edges(
                     // A socket link transfers values along each channel:
                     // the receiving side combinationally depends on the
                     // driving side.  The driving side is the one whose
-                    // *owner* drives the channel (client for `outgoing`, server
+                    // *owner* drives the channel (forward for `outgoing`, reverse
                     // for `incoming`), which is exactly the side with component
                     // kind `Outgoing`; the receiving side has kind
                     // `Incoming`.  `Flow` cannot decide the direction: it is

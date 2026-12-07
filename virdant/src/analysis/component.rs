@@ -340,7 +340,7 @@ impl ComponentAnalysis {
 fn drives_channel(role: SocketRole, dir: ChannelDir) -> bool {
     matches!(
         (role, dir),
-        (SocketRole::Client, ChannelDir::Outgoing) | (SocketRole::Server, ChannelDir::Incoming)
+        (SocketRole::Forward, ChannelDir::Outgoing) | (SocketRole::Reverse, ChannelDir::Incoming)
     )
 }
 
@@ -426,7 +426,7 @@ fn check_memory_shape(
 }
 
 /// The `GenericsParams` node of an instantiation (`mod f of Fifo[Word[8]]`,
-/// `client socket s of Pipe[Bit]`), if it has type arguments.
+/// `forward socket s of Pipe[Bit]`), if it has type arguments.
 fn instantiation_args_node<'p>(node: &'p AstNode<'p>) -> Option<AstNode<'p>> {
     node.children()
         .into_iter()
@@ -1063,8 +1063,8 @@ pub(crate) fn build_component_analysis(builder: &mut Builder, moddef: SymbolId) 
                     let path = bstr::BString::from(
                         format!("{}.{}", instance_name.to_str_lossy(), port_name.to_str_lossy()).into_bytes()
                     );
-                    // The channel in its driving role (`client` for
-                    // `outgoing`, `server` for `incoming`) is an outgoing port of
+                    // The channel in its driving role (`forward` for
+                    // `outgoing`, `reverse` for `incoming`) is an outgoing port of
                     // this module; in the receiving role it is an incoming
                     // one.  (The submodule-socket arm below assigns the
                     // same kinds from the parent's opposite perspective.)

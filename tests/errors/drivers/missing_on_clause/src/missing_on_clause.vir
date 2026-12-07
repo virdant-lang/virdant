@@ -45,7 +45,7 @@ socket ClkBus {
 
 pub mod PortAndSocket {
     incoming clock : Clock
-    server socket link of ClkBus {
+    reverse socket link of ClkBus {
         unused it.clk
     }
 
@@ -61,7 +61,7 @@ pub mod PortAndSocket {
 // one incoming clock port, so the `on` clause is optional.
 pub mod PortAndOutwardSocket {
     incoming clock : Clock
-    client socket link of ClkBus {
+    forward socket link of ClkBus {
         it.clk := clock
     }
 
@@ -75,8 +75,8 @@ pub mod PortAndOutwardSocket {
 // ports, just like two declared `incoming` clocks: ambiguous, `on` is
 // still required.
 pub mod TwoSocketClocks {
-    server socket bus_a of ClkBus
-    server socket bus_b of ClkBus
+    reverse socket bus_a of ClkBus
+    reverse socket bus_b of ClkBus
 
     reg data_buf : Word[8]
 

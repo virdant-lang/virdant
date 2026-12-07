@@ -1,7 +1,7 @@
 //! Self-checking `kind = "run"` test for a socket carrying `Word[32]`
 //! channels.
 //!
-//! An echo server sits behind the `Wide` socket.  The harness top
+//! An echo reverse sits behind the `Wide` socket.  The harness top
 //! drives eight distinct 32-bit vectors onto the request channel --
 //! including values that exercise every bit (all-ones, the MSB alone,
 //! `0xdeadbeef`) -- and checks that the value echoed back on the
@@ -17,7 +17,7 @@ socket Wide {
     incoming rsp : Word[32] dependson req
 }
 
-//> Echo server for the `Wide` socket.
+//> Echo reverse for the `Wide` socket.
 //>
 //> Drives the response channel with whatever appears on the request
 //> channel, so the harness can check that wide data crosses the socket
@@ -28,10 +28,10 @@ mod WideEcho {
     }
 }
 
-//> Client side of the `Wide` socket.
+//> Forward side of the `Wide` socket.
 //>
 //> Drives the 32-bit request channel from `d` and ignores the echo on
-//> the response channel (the harness reads it from the server side).
+//> the response channel (the harness reads it from the reverse side).
 mod WideClient {
     //> 32-bit value presented on the request channel.
     incoming d : Word[32] async

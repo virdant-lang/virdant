@@ -17,7 +17,7 @@ pub mod Source {
         it <= it + 1w8
     }
 
-    client socket link of AsyncBus {
+    forward socket link of AsyncBus {
         it.data := count
     }
 }
@@ -25,7 +25,7 @@ pub mod Source {
 pub mod Sink {
     incoming clock : Clock
 
-    server socket link of AsyncBus
+    reverse socket link of AsyncBus
 
     //> The `async` channel, echoed combinationally.
     wire echo : Word[8] async {
