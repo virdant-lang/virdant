@@ -76,6 +76,11 @@ run_query definition-json          definition types::Vector --json
 run_query definition-human         definition types::Vector
 run_query definition-notfound-json definition NoSuch::Thing --json
 
+# An import statement defines to the imported package's root (its
+# source file); any column on the `import types` line resolves.
+run_query definition-import-json    definition src/top.vir:6:9 --json
+run_query definition-import-human   definition src/top.vir:6:9
+
 # The fixture defines `Base` in both the top and types packages, so the
 # bare name `Base` is ambiguous; the ambiguity JSON shapes are pinned.
 run_query definition-ambiguous-json   definition Base --json

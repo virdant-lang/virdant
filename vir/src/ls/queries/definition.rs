@@ -53,6 +53,16 @@ pub(super) fn resolve_reference_target(db: &Db, parsing: &Parsing, package: Pack
             component_analysis.resolve(path_str)
                 .map(|comp| comp.location())
         }
+        AstNodePayload::Import(import) => {
+            // An `import foo` statement names a package; its
+            // definition is the imported package's root node (the top
+            // of that package's source file).
+            let packages = db.get_packages();
+            let name = parsing.string(import.package);
+            let Some(imported) = packages.id(name) else { return None; };
+            let imported_parsing = db.get_parsing(imported);
+            Some(Location::new(imported, imported_parsing.root().id()))
+        }
         AstNodePayload::Type(_) => {
             // A Type node's first child is always an Ofness carrying the
             // type name.
