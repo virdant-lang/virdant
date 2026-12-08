@@ -468,6 +468,7 @@ impl<'d> Converter<'d> {
             .resolve_item_in_package(parsing.string(moddef.name), package)
             .unwrap();
         let component_analysis = self.db.get_component_analysis(moddef_symbol.id());
+        let element_analysis = self.db.get_element_analysis(moddef_symbol.id());
 
         let mut scheduler = ExprScheduler::new();
         let mut elements: Vec<verilog::Element> = vec![];
@@ -580,7 +581,9 @@ impl<'d> Converter<'d> {
                             // from the driver analysis; reads are
                             // ordinary index expressions over the name.
                             let component_info =
-                                component_analysis.resolve(parsing.string(component.name.text));
+                                element_analysis
+                                    .resolve_dotted(parsing.string(component.name.text).as_bstr())
+                                    .and_then(|id| element_analysis.component(id));
                             let Some(depth) = component_info.and_then(|c| c.depth()) else {
                                 // Invalid depth: already diagnosed.
                                 continue;
@@ -716,13 +719,10 @@ impl<'d> Converter<'d> {
 
         let driver_analysis = self.db.get_driver_analysis(moddef_symbol.id());
         for (comp_id, comp_drivers) in driver_analysis.drivers() {
-            let Some(component) = component_analysis.component(*comp_id) else { continue };
-            let path = component.path().to_str_lossy().into_owned();
-            let Some(typ) = component.typ().map(|t| self.mono_substitute(t)) else { continue };
-            let net = matches!(
-                component.kind(),
-                Some(ComponentKind::Bus) | Some(ComponentKind::Net)
-            );
+            let Some(component) = element_analysis.component(*comp_id) else { continue };
+            let path = element_analysis.path_string(*comp_id).to_str_lossy().into_owned();
+            let Some(typ) = component.typ().cloned().map(|t| self.mono_substitute(t)) else { continue };
+            let net = component.component_kind().is_net();
 
             for driver in comp_drivers {
                 // Bidirectional drivers are emitted by the dedicated pass below.
@@ -734,7 +734,7 @@ impl<'d> Converter<'d> {
                 // into the memory's own
                 // sequential always block, with indexed nonblocking
                 // assignments for each write.
-                if component.kind() == Some(ComponentKind::Memory) {
+                if component.component_kind() == ComponentKind::Memory {
                     let Some(clock) = component.clock() else {
                         continue; // unresolved clock: already diagnosed
                     };
@@ -856,13 +856,13 @@ impl<'d> Converter<'d> {
         // are emitted as `output reg` ports with no `Element::Reg`, are included.
         let mut initial_exprs: IndexMap<String, verilog::Expr> = IndexMap::new();
         for (comp_id, locs) in driver_analysis.initials() {
-            let Some(component) = component_analysis.component(*comp_id) else { continue };
-            let Some(typ) = component.typ().map(|t| self.mono_substitute(t)) else { continue };
+            let Some(component) = element_analysis.component(*comp_id) else { continue };
+            let Some(typ) = component.typ().cloned().map(|t| self.mono_substitute(t)) else { continue };
             let Some(loc) = locs.first() else { continue };
             let expr_parsing = self.db.get_parsing(loc.package());
             let expr_node = expr_parsing.ast_node(loc.ast_node_id());
             let expr = self.convert_expr(package, expr_node, &typ, self.db, &mut scheduler);
-            let name = valid_verilog_name(&component.path().to_str_lossy());
+            let name = valid_verilog_name(&element_analysis.path_string(*comp_id).to_str_lossy());
             initial_exprs.insert(name, expr);
         }
 
@@ -1908,11 +1908,11 @@ impl<'d> Converter<'d> {
                 let referent = path_typing.tag(path_node.location());
                 match referent {
                     Tag::ReferentResolution(Referent::Component(component_id)) => {
-                        let component_analysis = self.db.get_component_analysis(component_id.item_id());
-                        let component = component_analysis
-                            .component(component_id)
-                            .expect("tap referent component");
-                        let name = component.path().to_str_lossy().into_owned();
+                        let element_analysis = self.db.get_element_analysis(path_typing.item().id());
+                        let name = element_analysis
+                            .path_string(component_id)
+                            .to_str_lossy()
+                            .into_owned();
                         verilog::Expr::Reference(verilog::expr::Reference {
                             name: valid_verilog_name(&name),
                         })

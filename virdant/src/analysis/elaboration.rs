@@ -10,7 +10,7 @@ use bstr::{BStr, BString, ByteSlice};
 use indexmap::{IndexMap, IndexSet};
 
 use crate::analysis::Location;
-use crate::analysis::component::{ComponentAnalysis, ComponentId};
+use crate::analysis::element::{ElementAnalysis, ElementId};
 use crate::analysis::dependency::{EdgeKind, resolve_it_path_to_owned};
 use crate::analysis::drivers::{Driver, DriverAnalysis};
 use crate::analysis::memory_image::{memory_image_annotation, MemoryImage};
@@ -18,7 +18,6 @@ use crate::analysis::symbols::SymbolId;
 use crate::common::{ComponentKind, DriverType, SocketRole};
 use crate::db::Builder;
 use crate::syntax::payload::AstNodePayload;
-use crate::analysis::component::Component;
 use crate::common::Flow;
 use crate::syntax::ast::AstNode;
 use crate::types::substitute::substitute;
@@ -134,7 +133,7 @@ pub struct ElaboratedComponent {
 #[derive(Debug, Clone, Copy)]
 struct DriverSite {
     moddef: SymbolId,
-    target: ComponentId,
+    target: ElementId,
 }
 
 #[derive(Debug, Clone, Copy, Eq, PartialEq, Hash)]
@@ -271,7 +270,7 @@ impl ElaboratedComponent {
 struct ParentCtx {
     /// The parent module definition (the scope its drivers are written in).
     moddef: SymbolId,
-    component_analysis: Arc<ComponentAnalysis>,
+    element_analysis: Arc<ElementAnalysis>,
     driver_analysis: Arc<DriverAnalysis>,
     /// The instance name as it appears in the parent (e.g. `"gcd"`), used to
     /// construct the sub-port lookup path `"{instance}.{port}"`.
@@ -282,11 +281,11 @@ struct ParentCtx {
 /// in `moddef`'s analyses, together with its `DriverSite`.
 fn lookup_driver(
     moddef: SymbolId,
-    component_analysis: &ComponentAnalysis,
+    element_analysis: &ElementAnalysis,
     driver_analysis: &DriverAnalysis,
     local_path: &BStr,
 ) -> Option<(Driver, DriverSite)> {
-    let target = component_analysis.resolve(local_path)?.id();
+    let target = element_analysis.resolve_dotted(local_path)?;
     let driver = driver_analysis.drivers().get(&target)?.first().cloned()?;
     Some((driver, DriverSite { moddef, target }))
 }
@@ -296,7 +295,7 @@ fn lookup_driver(
 fn lookup_parent_driver(ctx: &ParentCtx, local_path: &BStr) -> Option<(Driver, DriverSite)> {
     let sub_path: BString =
         format!("{}.{}", ctx.instance_name, local_path.to_str_lossy()).into();
-    lookup_driver(ctx.moddef, &ctx.component_analysis, &ctx.driver_analysis, sub_path.as_bstr())
+    lookup_driver(ctx.moddef, &ctx.element_analysis, &ctx.driver_analysis, sub_path.as_bstr())
 }
 
 /// Recursively traverse the module at `moddef`, collecting all fully-qualified
@@ -327,7 +326,7 @@ fn elaborate_module(
     let location = symboltable.symbol(moddef).location();
     let parsing = builder.get_parsing(location.package());
     let item_ast = parsing.ast_node(location.ast_node_id());
-    let component_analysis = builder.get_component_analysis(moddef);
+    let element_analysis = builder.get_element_analysis(moddef);
     let driver_analysis = builder.get_driver_analysis(moddef);
 
     // Local names already elaborated from the module AST (components by
@@ -347,10 +346,9 @@ fn elaborate_module(
     // walked: `pending_implicit_clocks` holds (component index, clock
     // name) pairs to patch once every component of this module is in
     // `components`.
-    let implicit_clock = component_analysis
+    let implicit_clock = element_analysis
         .implicit_clock()
-        .and_then(|id| component_analysis.component(id))
-        .map(|component| component.path());
+        .map(|id| element_analysis.path_string(id));
     let mut pending_implicit_clocks: Vec<(usize, BString)> = vec![];
 
     for stmt in item_ast.children() {
@@ -376,13 +374,13 @@ fn elaborate_module(
                 let (driver, driver_site) = if component.kind == ComponentKind::Incoming {
                     parent_ctx.as_ref().and_then(|ctx| lookup_parent_driver(ctx, name))
                 } else {
-                    lookup_driver(moddef, &component_analysis, &driver_analysis, name)
+                    lookup_driver(moddef, &element_analysis, &driver_analysis, name)
                 }
                 .unzip();
 
-                let initial_expr = component_analysis
-                    .resolve(name)
-                    .and_then(|c| driver_analysis.initials().get(&c.id())?.first().cloned());
+                let initial_expr = element_analysis
+                    .resolve_dotted(name)
+                    .and_then(|id| driver_analysis.initials().get(&id)?.first().cloned());
 
                 let id = SignalId(components.len());
                 let clock = if let Some(clock_node) = stmt.clock() {
@@ -433,8 +431,9 @@ fn elaborate_module(
                     env: env.clone(),
                     driver_scope,
                     driver_site,
-                    depth: component_analysis
-                        .resolve(name)
+                    depth: element_analysis
+                        .resolve_dotted(name)
+                        .and_then(|id| element_analysis.component(id))
                         .and_then(|c| c.depth()),
                     image: if component.kind == ComponentKind::Memory {
                         memory_image_annotation(
@@ -477,7 +476,7 @@ fn elaborate_module(
                 let child_prefix = format!("{prefix}.{instance_name}");
                 let ctx = ParentCtx {
                     moddef,
-                    component_analysis: component_analysis.clone(),
+                    element_analysis: element_analysis.clone(),
                     driver_analysis: driver_analysis.clone(),
                     instance_name: instance_name.clone(),
                 };
@@ -512,7 +511,7 @@ fn elaborate_module(
                 {
                     let block = &it_block.children()[0];
                     collect_connects(
-                        &component_analysis,
+                        &element_analysis,
                         &block.children(),
                         Some(instance_name.as_bytes()),
                         prefix,
@@ -592,7 +591,7 @@ fn elaborate_module(
                     // it-block, or (like `incoming` ports) from the parent
                     // module's scope (`sub.socket.channel := ...`).
                     let (found, parent_driven) = match lookup_driver(
-                        moddef, &component_analysis, &driver_analysis, local_path.as_bstr(),
+                        moddef, &element_analysis, &driver_analysis, local_path.as_bstr(),
                     ) {
                         Some(found) => (Some(found), false),
                         None => (
@@ -637,7 +636,7 @@ fn elaborate_module(
                 {
                     let block = &it_block.children()[0];
                     collect_connects(
-                        &component_analysis,
+                        &element_analysis,
                         &block.children(),
                         Some(instance_name.to_str_lossy().as_bytes()),
                         prefix,
@@ -647,7 +646,7 @@ fn elaborate_module(
             }
             AstNodePayload::BidirectionalDriver => {
                 collect_connects(
-                    &component_analysis,
+                    &element_analysis,
                     std::slice::from_ref(&stmt),
                     None,
                     prefix,
@@ -676,17 +675,17 @@ fn elaborate_module(
     // missing from the module AST were synthesized into the component
     // analysis (outgoing ones driven by the platform's `default
     // <EXPR>`); elaborate them here so the simulation sees them.
-    for (local_path, component) in component_analysis.components() {
+    for id in element_analysis.components() {
+        let local_path = element_analysis.path_string(id);
+        let component = element_analysis.component(id).unwrap();
         if !component.synthetic() || handled.contains(&local_path) {
             continue;
         }
-        let component_kind = match component.kind() {
-            Some(kind) => kind,
-            None => continue,
-        };
+        let component_kind = component.component_kind();
         let path: BString = format!("{prefix}.{}", local_path.to_str_lossy()).into();
         let typ = component
             .typ()
+            .cloned()
             .map(|t| substitute(&t, &env))
             .unwrap_or(Type::Bit);
         let (driver, driver_site) = if component_kind == ComponentKind::Incoming {
@@ -697,9 +696,9 @@ fn elaborate_module(
             // default expression.
             driver_analysis
                 .drivers()
-                .get(&component.id())
+                .get(&id)
                 .and_then(|ds| ds.first().cloned())
-                .map(|d| (d, DriverSite { moddef, target: component.id() }))
+                .map(|d| (d, DriverSite { moddef, target: id }))
         }
         .unzip();
         let driver_scope: BString = if component_kind == ComponentKind::Incoming {
@@ -789,7 +788,7 @@ pub(crate) fn build_elaboration(builder: &mut Builder, top: SymbolId) -> Arc<Ela
 /// are paired by matching suffixes under the two instance paths, and
 /// the Flow direction decides which side drives.
 fn collect_connects(
-    component_analysis: &ComponentAnalysis,
+    element_analysis: &ElementAnalysis,
     stmts: &[AstNode<'_>],
     it_context: Option<&[u8]>,
     prefix: &str,
@@ -818,15 +817,16 @@ fn collect_connects(
                 let lhs_prefix = format!("{}.", lhs.to_str_lossy());
                 let rhs_prefix = format!("{}.", rhs.to_str_lossy());
 
-                for (lhs_full_path, lhs_component) in component_analysis.components() {
+                for lhs_id in element_analysis.components() {
+                    let lhs_full_path = element_analysis.path_string(lhs_id);
                     let lhs_path_str = lhs_full_path.to_str_lossy();
                     if !lhs_path_str.starts_with(&lhs_prefix) {
                         continue;
                     }
                     let suffix = &lhs_path_str[lhs_prefix.len()..];
                     let rhs_full_path = BString::from(format!("{}{}", rhs_prefix, suffix).into_bytes());
-                    let Some(rhs_component) =
-                        component_analysis.resolve(rhs_full_path.as_bstr())
+                    let Some(rhs_id) =
+                        element_analysis.resolve_dotted(rhs_full_path.as_bstr())
                     else {
                         continue;
                     };
@@ -834,15 +834,20 @@ fn collect_connects(
                     // Tristate nets (Bus/Net kinds) would need a
                     // transitive-resolution model; the simulator does not
                     // support tristate buffers.
-                    let is_net = |c: &Component| {
-                        matches!(c.kind(), Some(ComponentKind::Bus) | Some(ComponentKind::Net))
+                    let is_net = |id: ElementId| {
+                        element_analysis
+                            .component(id)
+                            .is_some_and(|element| element.component_kind().is_net())
                     };
-                    if is_net(&lhs_component) && is_net(&rhs_component) {
+                    if is_net(lhs_id) && is_net(rhs_id) {
                         continue;
                     }
 
                     let (source_local, sink_local) =
-                        match (lhs_component.flow(), rhs_component.flow()) {
+                        match (
+                            element_analysis.component(lhs_id).unwrap().flow(),
+                            element_analysis.component(rhs_id).unwrap().flow(),
+                        ) {
                             (Flow::Source, Flow::Sink) => (lhs_full_path.clone(), rhs_full_path),
                             (Flow::Sink, Flow::Source) => (rhs_full_path, lhs_full_path.clone()),
                             _ => continue,
@@ -859,7 +864,7 @@ fn collect_connects(
             AstNodePayload::Submodule(submodule) => {
                 let name = stmt.parsing.string(submodule.name.text).to_str_lossy().into_owned();
                 recurse_it_block(
-                    component_analysis,
+                    element_analysis,
                     stmt,
                     &name,
                     it_context,
@@ -870,7 +875,7 @@ fn collect_connects(
             AstNodePayload::Socket(socket) => {
                 let name = stmt.parsing.string(socket.name).to_str_lossy().into_owned();
                 recurse_it_block(
-                    component_analysis,
+                    element_analysis,
                     stmt,
                     &name,
                     it_context,
@@ -886,7 +891,7 @@ fn collect_connects(
 /// Recurse into a Submodule/Socket statement's it-block, collecting
 /// `:=:` connections with the it-context chained by the instance name.
 fn recurse_it_block(
-    component_analysis: &ComponentAnalysis,
+    element_analysis: &ElementAnalysis,
     stmt: &AstNode<'_>,
     instance_name: &str,
     it_context: Option<&[u8]>,
@@ -909,7 +914,7 @@ fn recurse_it_block(
         None => BString::from(instance_name.as_bytes()),
     };
     collect_connects(
-        component_analysis,
+        element_analysis,
         &block.children(),
         Some(chained.as_bstr()),
         prefix,
@@ -974,9 +979,8 @@ fn resolve_alias(
         return None;
     }
     let source_path = builder
-        .get_component_analysis(site.moddef)
-        .component(source)?
-        .path();
+        .get_element_analysis(site.moddef)
+        .path_string(source);
 
     // The scope in which the driver statement was written was computed
     // during the elaboration walk (`driver_scope`): the component's own

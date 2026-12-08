@@ -40,7 +40,7 @@ use bstr::{BStr, BString};
 use bstr::ByteSlice;
 use indexmap::{IndexMap, IndexSet};
 
-use crate::analysis::component::ComponentAnalysis;
+use crate::analysis::element::{ElementAnalysis, ElementId};
 use crate::types::Type;
 use crate::analysis::dependency::EdgeKind;
 use crate::analysis::symbols::{Symbol, SymbolId, SymbolKind};
@@ -138,7 +138,7 @@ pub(crate) fn build_dependson_analysis(
         });
     }
 
-    let component_analysis = builder.get_component_analysis(moddef);
+    let element_analysis = builder.get_element_analysis(moddef);
     let location = symboltable.symbol(moddef).location();
     let parsing = builder.get_parsing(location.package());
     let item_ast = parsing.ast_node(location.ast_node_id());
@@ -154,19 +154,19 @@ pub(crate) fn build_dependson_analysis(
     };
 
     // The module's own components, by path (no instance prefixes).
-    let own_components: Vec<(BString, crate::analysis::component::Component)> =
-        component_analysis
-            .components()
-            .into_iter()
-            .filter(|(path, _)| !path.contains(&b'.'))
-            .collect();
+    let own_component_ids: Vec<ElementId> = element_analysis
+        .components()
+        .into_iter()
+        .filter(|id| !element_analysis.path_string(*id).contains(&b'.'))
+        .collect();
 
-    let own_incoming_paths: Vec<BString> = own_components
+    let own_incoming_paths: Vec<BString> = own_component_ids
         .iter()
-        .filter(|(_path, component)| {
-            component.kind() == Some(ComponentKind::Incoming)
+        .filter(|id| {
+            element_analysis.component(**id).unwrap().component_kind()
+                == ComponentKind::Incoming
         })
-        .map(|(path, _)| path.clone())
+        .map(|id| element_analysis.path_string(*id))
         .collect();
 
     // 1. Local declared edges from `dependson` lists on the module's
@@ -176,12 +176,12 @@ pub(crate) fn build_dependson_analysis(
             continue;
         };
         let carrier_name: BString = parsing.string(component_payload.name.text).to_owned();
-        if component_analysis.resolve(carrier_name.as_bstr()).is_none() {
+        if element_analysis.resolve_dotted(carrier_name.as_bstr()).is_none() {
             // Duplicate or unregistered declaration: diagnosed elsewhere.
             continue;
         };
         collect_declared_edges_for_component(
-            &component_analysis,
+            &element_analysis,
             &own_incoming_paths,
             &stmt,
             carrier_name.as_bstr(),
@@ -195,7 +195,7 @@ pub(crate) fn build_dependson_analysis(
         builder,
         &item_ast,
         location.package(),
-        &component_analysis,
+        &element_analysis,
         &mut analysis.socket_edges,
         None,
         None,
@@ -207,7 +207,7 @@ pub(crate) fn build_dependson_analysis(
         builder,
         &item_ast,
         location.package(),
-        &component_analysis,
+        &element_analysis,
         &mut analysis.where_edges,
         None,
         None,
@@ -215,13 +215,13 @@ pub(crate) fn build_dependson_analysis(
     );
 
     // 3. Imported declared edges from immediate submodule instances.
-    collect_imported_edges(builder, moddef, &component_analysis, &mut analysis);
+    collect_imported_edges(builder, moddef, &element_analysis, &mut analysis);
 
     // 4. Exhaustiveness and unused entries over the potentiality graph.
     check_exhaustiveness_and_unused(
         builder,
-        &component_analysis,
-        &own_components,
+        &element_analysis,
+        &own_component_ids,
         &own_incoming_paths,
         is_ext,
         &item_ast,
@@ -245,21 +245,26 @@ pub(crate) fn build_dependson_analysis(
 /// grammar accepts the list on any component kind so that these
 /// diagnostics can be precise.
 fn collect_declared_edges_for_component(
-    component_analysis: &ComponentAnalysis,
+    element_analysis: &ElementAnalysis,
     own_incoming_paths: &[BString],
     stmt: &AstNode<'_>,
     carrier_path: &BStr,
     analysis: &mut DependsonAnalysis,
 ) {
-    let Some(carrier) = component_analysis.resolve(carrier_path) else {
+    // A declared component's own name always resolves to a
+    // component; a non-component resolve is guarded anyway.
+    let Some(carrier_kind) = element_analysis
+        .resolve_dotted(carrier_path)
+        .and_then(|id| element_analysis.component(id))
+        .map(|component| component.component_kind())
+    else {
         return;
     };
-    let carrier_kind = carrier.kind();
 
     // Carrier-kind check.
     match carrier_kind {
-        Some(ComponentKind::Outgoing) | Some(ComponentKind::OutgoingWire) => {}
-        Some(ComponentKind::OutgoingReg) => {
+        ComponentKind::Outgoing | ComponentKind::OutgoingWire => {}
+        ComponentKind::OutgoingReg => {
             if let Some(list) = stmt.dependson_list() {
                 analysis.diagnostics.push(Diagnostic::new(
                     list.region(),
@@ -271,7 +276,7 @@ fn collect_declared_edges_for_component(
             }
             return;
         }
-        Some(ComponentKind::Incoming) => {
+        ComponentKind::Incoming => {
             if let Some(list) = stmt.dependson_list() {
                 analysis.diagnostics.push(Diagnostic::new(
                     list.region(),
@@ -283,7 +288,7 @@ fn collect_declared_edges_for_component(
             }
             return;
         }
-        Some(ComponentKind::Bus) => {
+        ComponentKind::Bus => {
             if let Some(list) = stmt.dependson_list() {
                 analysis.diagnostics.push(Diagnostic::new(
                     list.region(),
@@ -295,7 +300,7 @@ fn collect_declared_edges_for_component(
             }
             return;
         }
-        Some(ComponentKind::Net) | Some(ComponentKind::Wire) | Some(ComponentKind::Reg) => {
+        ComponentKind::Net | ComponentKind::Wire | ComponentKind::Reg => {
             if let Some(list) = stmt.dependson_list() {
                 analysis.diagnostics.push(Diagnostic::new(
                     list.region(),
@@ -309,8 +314,7 @@ fn collect_declared_edges_for_component(
         }
         // The grammar gives a `memory` declaration no `dependson`
         // list, so this arm is unreachable; keep it exhaustive.
-        Some(ComponentKind::Memory) => return,
-        None => return,
+        ComponentKind::Memory => return,
     }
 
     if stmt.dependson_list().is_none() {
@@ -320,7 +324,7 @@ fn collect_declared_edges_for_component(
         let Some(entry_path) = entry_node.path() else { continue };
         let entry: BString = stmt.parsing.string(entry_path).to_owned();
         let reason = entry_is_legal(
-            component_analysis,
+            element_analysis,
             own_incoming_paths,
             entry.as_bstr(),
         );
@@ -345,14 +349,19 @@ fn collect_declared_edges_for_component(
 
 /// Why `entry` is not a legal `dependson` entry, or `None` if it is.
 fn entry_is_legal(
-    component_analysis: &ComponentAnalysis,
+    element_analysis: &ElementAnalysis,
     own_incoming_paths: &[BString],
     entry: &BStr,
 ) -> Option<BString> {
-    let Some(component) = component_analysis.resolve(entry) else {
+    // A path naming a submodule instance or a socket element resolves
+    // but is not a component.
+    let Some(component) = element_analysis
+        .resolve_dotted(entry)
+        .and_then(|id| element_analysis.component(id))
+    else {
         return Some("could not be resolved to a component of this module".into());
     };
-    if component.kind() != Some(ComponentKind::Incoming) {
+    if component.component_kind() != ComponentKind::Incoming {
         return Some("is not an `incoming` port of this module".into());
     }
     if !own_incoming_paths.iter().any(|path| path == entry) {
@@ -424,10 +433,10 @@ fn collect_socket_obligations_for(
     builder: &mut Builder,
     ast: &AstNode<'_>,
     package: PackageId,
-    component_analysis: &ComponentAnalysis,
+    element_analysis: &ElementAnalysis,
     out: &mut Vec<(BString, BString)>,
     prefix: Option<&BStr>,
-    verify: Option<&ComponentAnalysis>,
+    verify: Option<&ElementAnalysis>,
 ) {
     let symboltable = builder.get_symboltable();
     let parsing = builder.get_parsing(package);
@@ -471,8 +480,8 @@ fn collect_socket_obligations_for(
                     instance_name.to_str_lossy(),
                     entry.to_str_lossy()
                 ));
-                if component_analysis.resolve(source.as_bstr()).is_none()
-                    || component_analysis.resolve(target.as_bstr()).is_none()
+                if element_analysis.resolve_dotted(source.as_bstr()).is_none()
+                    || element_analysis.resolve_dotted(target.as_bstr()).is_none()
                 {
                     continue;
                 }
@@ -488,8 +497,8 @@ fn collect_socket_obligations_for(
                         target.to_str_lossy()
                     ));
                     if let Some(verify) = verify {
-                        if verify.resolve(source.as_bstr()).is_none()
-                            || verify.resolve(target.as_bstr()).is_none()
+                        if verify.resolve_dotted(source.as_bstr()).is_none()
+                            || verify.resolve_dotted(target.as_bstr()).is_none()
                         {
                             continue;
                         }
@@ -533,15 +542,21 @@ fn own_socket_instance_names(ast: &AstNode<'_>, parsing: &crate::syntax::parsing
 /// A submodule instance's channels are not this module's incoming
 /// components.
 fn where_entry_is_legal(
-    component_analysis: &ComponentAnalysis,
+    element_analysis: &ElementAnalysis,
     own_incoming_paths: &[BString],
     socket_instance_names: &[BString],
     entry: &BStr,
 ) -> Option<BString> {
-    let Some(component) = component_analysis.resolve(entry) else {
+    // A path naming a submodule instance or a socket element resolves
+    // but is not a component.
+    let Some(component) = element_analysis
+        .resolve_dotted(entry)
+        .and_then(|id| element_analysis.component(id))
+    else {
         return Some("could not be resolved to a component of this module".into());
     };
-    if component.kind() != Some(ComponentKind::Incoming) {
+    let component_id = component.id();
+    if component.component_kind() != ComponentKind::Incoming {
         return Some(
             "is not a receiving channel or `incoming` port of this module".into(),
         );
@@ -550,9 +565,10 @@ fn where_entry_is_legal(
         return None;
     }
     let is_own_socket_channel = socket_instance_names.iter().any(|name| {
-        component_analysis
-            .components_owned_by(name.as_bstr())
-            .contains(&component.id())
+        element_analysis
+            .resolve_dotted(name.as_bstr())
+            .map(|owner| element_analysis.children_of(owner).contains(&component_id))
+            .unwrap_or(false)
     });
     if is_own_socket_channel {
         return None;
@@ -594,23 +610,25 @@ fn collect_where_edges_for(
     builder: &mut Builder,
     ast: &AstNode<'_>,
     package: PackageId,
-    component_analysis: &ComponentAnalysis,
+    element_analysis: &ElementAnalysis,
     out: &mut Vec<(BString, BString)>,
     prefix: Option<&BStr>,
-    verify: Option<&ComponentAnalysis>,
+    verify: Option<&ElementAnalysis>,
     diagnostics: &mut Vec<Diagnostic>,
 ) {
     let symboltable = builder.get_symboltable();
     let parsing = builder.get_parsing(package);
     let packages = builder.get_packages();
 
-    let own_incoming_paths: Vec<BString> = component_analysis
+    let own_incoming_paths: Vec<BString> = element_analysis
         .components()
         .into_iter()
-        .filter(|(path, component)| {
-            !path.contains(&b'.') && component.kind() == Some(ComponentKind::Incoming)
+        .filter(|id| {
+            !element_analysis.path_string(*id).contains(&b'.')
+                && element_analysis.component(*id).unwrap().component_kind()
+                    == ComponentKind::Incoming
         })
-        .map(|(path, _)| path)
+        .map(|id| element_analysis.path_string(id))
         .collect();
     let socket_instance_names = own_socket_instance_names(ast, &parsing);
 
@@ -724,7 +742,7 @@ fn collect_where_edges_for(
                 instance_name.to_str_lossy(),
                 channel.to_str_lossy()
             ));
-            if component_analysis.resolve(carrier_path.as_bstr()).is_none() {
+            if element_analysis.resolve_dotted(carrier_path.as_bstr()).is_none() {
                 continue;
             }
             if !seen_carriers.insert(channel.clone()) {
@@ -743,7 +761,7 @@ fn collect_where_edges_for(
                 let Some(entry_path) = entry_node.path() else { continue };
                 let entry: BString = parsing.string(entry_path).to_owned();
                 match where_entry_is_legal(
-                    component_analysis,
+                    element_analysis,
                     &own_incoming_paths,
                     &socket_instance_names,
                     entry.as_bstr(),
@@ -763,8 +781,8 @@ fn collect_where_edges_for(
                                 target.to_str_lossy()
                             ));
                             if let Some(verify) = verify {
-                                if verify.resolve(source.as_bstr()).is_none()
-                                    || verify.resolve(target.as_bstr()).is_none()
+                                if verify.resolve_dotted(source.as_bstr()).is_none()
+                                    || verify.resolve_dotted(target.as_bstr()).is_none()
                                 {
                                     continue;
                                 }
@@ -798,7 +816,7 @@ fn collect_where_edges_for(
 fn collect_imported_edges(
     builder: &mut Builder,
     moddef: SymbolId,
-    component_analysis: &ComponentAnalysis,
+    element_analysis: &ElementAnalysis,
     analysis: &mut DependsonAnalysis,
 ) {
     let symboltable = builder.get_symboltable();
@@ -838,15 +856,16 @@ fn collect_imported_edges(
         let child_location = child_symbol.location();
         let child_parsing = builder.get_parsing(child_location.package());
         let child_ast = child_parsing.ast_node(child_location.ast_node_id());
-        let child_component_analysis = builder.get_component_analysis(child_symbol.id());
-        let child_incoming_paths: Vec<BString> = child_component_analysis
+        let child_element_analysis = builder.get_element_analysis(child_symbol.id());
+        let child_incoming_paths: Vec<BString> = child_element_analysis
             .components()
             .into_iter()
-            .filter(|(path, component)| {
-                !path.contains(&b'.')
-                    && component.kind() == Some(ComponentKind::Incoming)
+            .filter(|id| {
+                !child_element_analysis.path_string(*id).contains(&b'.')
+                    && child_element_analysis.component(*id).unwrap().component_kind()
+                        == ComponentKind::Incoming
             })
-            .map(|(path, _)| path.clone())
+            .map(|id| child_element_analysis.path_string(id))
             .collect();
 
         // The child's own `dependson` lists on its outgoing and
@@ -856,14 +875,18 @@ fn collect_imported_edges(
                 continue;
             };
             let carrier: BString = child_parsing.string(child_component.name.text).to_owned();
-            let Some(carrier_component) =
-                child_component_analysis.resolve(carrier.as_bstr())
+            // A declared component's own name always resolves to a
+            // component; a non-component resolve is guarded anyway.
+            let Some(carrier_kind) = child_element_analysis
+                .resolve_dotted(carrier.as_bstr())
+                .and_then(|id| child_element_analysis.component(id))
+                .map(|component| component.component_kind())
             else {
                 continue;
             };
             if !matches!(
-                carrier_component.kind(),
-                Some(ComponentKind::Outgoing) | Some(ComponentKind::OutgoingWire)
+                carrier_kind,
+                ComponentKind::Outgoing | ComponentKind::OutgoingWire
             ) {
                 continue;
             }
@@ -871,7 +894,7 @@ fn collect_imported_edges(
                 let Some(entry_path) = entry_node.path() else { continue };
                 let entry: BString = child_parsing.string(entry_path).to_owned();
                 if entry_is_legal(
-                    &child_component_analysis,
+                    &child_element_analysis,
                     &child_incoming_paths,
                     entry.as_bstr(),
                 )
@@ -891,8 +914,8 @@ fn collect_imported_edges(
                     instance_name.to_str_lossy(),
                     entry.to_str_lossy()
                 ));
-                if component_analysis.resolve(source_full.as_bstr()).is_some()
-                    && component_analysis.resolve(target_full.as_bstr()).is_some()
+                if element_analysis.resolve_dotted(source_full.as_bstr()).is_some()
+                    && element_analysis.resolve_dotted(target_full.as_bstr()).is_some()
                 {
                     analysis.imported_edges.push((source_full, target_full));
                 }
@@ -904,10 +927,10 @@ fn collect_imported_edges(
             builder,
             &child_ast,
             child_location.package(),
-            &child_component_analysis,
+            &child_element_analysis,
             &mut analysis.imported_edges,
             Some(instance_name.as_bstr()),
-            Some(component_analysis),
+            Some(element_analysis),
         );
 
         // The child's own `where` clauses. Diagnostics go to a scratch
@@ -918,10 +941,10 @@ fn collect_imported_edges(
             builder,
             &child_ast,
             child_location.package(),
-            &child_component_analysis,
+            &child_element_analysis,
             &mut analysis.imported_edges,
             Some(instance_name.as_bstr()),
-            Some(component_analysis),
+            Some(element_analysis),
             &mut scratch_diagnostics,
         );
     }
@@ -947,8 +970,8 @@ fn collect_imported_edges(
 #[allow(clippy::too_many_arguments)]
 fn check_exhaustiveness_and_unused(
     builder: &mut Builder,
-    component_analysis: &ComponentAnalysis,
-    own_components: &[(BString, crate::analysis::component::Component)],
+    element_analysis: &ElementAnalysis,
+    own_component_ids: &[ElementId],
     own_incoming_paths: &[BString],
     is_ext: bool,
     item_ast: &AstNode<'_>,
@@ -970,26 +993,14 @@ fn check_exhaustiveness_and_unused(
     // potentiality).  Includes socket-link edges from `:=:` drivers.
     let dependency_graph = builder.get_dependency_graph(analysis.moddef);
     for (source, edge_list) in dependency_graph.edges() {
-        let Some(source_component) = component_analysis.component(*source) else {
-            continue;
-        };
+        let source_path = element_analysis.path_string(*source);
         for edge in edge_list {
             if edge.kind != EdgeKind::Combinational {
                 continue;
             }
-            let Some(dependee_component) = component_analysis.component(edge.dependee) else {
-                continue;
-            };
-            add(
-                &mut adj,
-                &source_component.path(),
-                &dependee_component.path(),
-            );
-            add(
-                &mut actual_adj,
-                &source_component.path(),
-                &dependee_component.path(),
-            );
+            let dependee_path = element_analysis.path_string(edge.dependee);
+            add(&mut adj, &source_path, &dependee_path);
+            add(&mut actual_adj, &source_path, &dependee_path);
         }
     }
 
@@ -1014,10 +1025,12 @@ fn check_exhaustiveness_and_unused(
             .push(target.clone());
     }
 
-    for (path, component) in own_components {
+    for id in own_component_ids {
+        let path = element_analysis.path_string(*id);
+        let component = element_analysis.component(*id).unwrap();
         if !matches!(
-            component.kind(),
-            Some(ComponentKind::Outgoing) | Some(ComponentKind::OutgoingWire)
+            component.component_kind(),
+            ComponentKind::Outgoing | ComponentKind::OutgoingWire
         ) || component.socket_channel()
         {
             // Socket channels are exhaustiveness-checked below, against
@@ -1029,7 +1042,7 @@ fn check_exhaustiveness_and_unused(
         // is defined from: its provenance is the clock checker's
         // business (`clock-provenance`), not the data `dependson`
         // machinery's.
-        if component.typ().as_ref() == Some(&Type::Clock) {
+        if component.typ() == Some(&Type::Clock) {
             continue;
         }
 
@@ -1037,7 +1050,7 @@ fn check_exhaustiveness_and_unused(
         // (including the port's own declared edges).
         let reachable = reachable_from(&adj, path.as_bstr());
         let declared_set: IndexSet<BString> = declared_by_port
-            .get(path)
+            .get(&path)
             .cloned()
             .unwrap_or_default()
             .into_iter()
@@ -1064,12 +1077,12 @@ fn check_exhaustiveness_and_unused(
             continue;
         }
         let mut adj_without_self = adj.clone();
-        if let Some(targets) = adj_without_self.get_mut(path) {
+        if let Some(targets) = adj_without_self.get_mut(&path) {
             let actual_targets = actual_adj
-                .get(path)
+                .get(&path)
                 .cloned()
                 .unwrap_or_default();
-            for target in declared_by_port.get(path).into_iter().flatten() {
+            for target in declared_by_port.get(&path).into_iter().flatten() {
                 // Only *declared-only* edges are excluded: an edge that
                 // is also an actual dependency justifies itself.
                 if !actual_targets.contains(target) {
@@ -1078,7 +1091,7 @@ fn check_exhaustiveness_and_unused(
             }
         }
         let justified = reachable_from(&adj_without_self, path.as_bstr());
-        for entry in declared_by_port.get(path).into_iter().flatten() {
+        for entry in declared_by_port.get(&path).into_iter().flatten() {
             if !justified.contains(entry) {
                 // The entry path's region, for the diagnostic.
                 let region =
@@ -1108,7 +1121,7 @@ fn check_exhaustiveness_and_unused(
         let parsing = builder.get_parsing(package);
         let socket_instance_names = own_socket_instance_names(item_ast, &parsing);
         let incoming_universe =
-            own_incoming_universe(component_analysis, &socket_instance_names);
+            own_incoming_universe(element_analysis, &socket_instance_names);
         for (drive_path, declared, region) in
             own_socket_drives(builder, item_ast, package, &analysis.where_edges)
         {
@@ -1196,12 +1209,13 @@ fn check_exhaustiveness_and_unused(
 /// `where_entry_is_legal`), so a driven socket channel's dependency on
 /// anything in this universe is declarable — and therefore required.
 fn own_incoming_universe(
-    component_analysis: &ComponentAnalysis,
+    element_analysis: &ElementAnalysis,
     socket_instance_names: &[BString],
 ) -> Vec<BString> {
     let mut universe: Vec<BString> = vec![];
-    for (path, component) in component_analysis.components() {
-        if component.kind() != Some(ComponentKind::Incoming) {
+    for id in element_analysis.components() {
+        let path = element_analysis.path_string(id);
+        if element_analysis.component(id).unwrap().component_kind() != ComponentKind::Incoming {
             continue;
         }
         if !path.contains(&b'.') {
@@ -1209,9 +1223,10 @@ fn own_incoming_universe(
             continue;
         }
         if socket_instance_names.iter().any(|name| {
-            component_analysis
-                .components_owned_by(name.as_bstr())
-                .contains(&component.id())
+            element_analysis
+                .resolve_dotted(name.as_bstr())
+                .map(|owner| element_analysis.children_of(owner).contains(&id))
+                .unwrap_or(false)
         }) {
             universe.push(path);
         }

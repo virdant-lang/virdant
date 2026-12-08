@@ -12,7 +12,7 @@ use bstr::{BStr, BString, ByteSlice};
 use indexmap::IndexSet;
 use indexmap::IndexMap;
 
-use crate::analysis::component::ComponentAnalysis;
+use crate::analysis::element::{ElementAnalysis, ElementId};
 use crate::analysis::dependency::{find_it_context, resolve_it_path};
 use crate::analysis::symbols::{Symbol, SymbolId};
 use crate::common::WordValue;
@@ -205,10 +205,15 @@ impl Typing {
     // upstream (e.g. a component whose type annotation failed to resolve). In that case
     // the cascade is already explained by an upstream diagnostic, and any missing
     // annotations downstream are expected.
-    fn has_unresolved_referent(&self, builder: &mut Builder) -> bool {
+    fn has_unresolved_referent(&self, builder: &mut Builder, symbol_id: SymbolId) -> bool {
+        let element_analysis = builder.get_element_analysis(symbol_id);
         for tag in self.tags.values() {
             if let Tag::ReferentResolution(Referent::Component(component_id)) = tag {
-                if builder.get_component(*component_id).typ().is_none() {
+                if element_analysis
+                    .component(*component_id)
+                    .and_then(|e| e.typ().cloned())
+                    .is_none()
+                {
                     return true;
                 }
             }
@@ -217,11 +222,11 @@ impl Typing {
     }
 
     // Checks that in a clean typecheck, all expressions in the tree have an annotation.
-    pub fn validate(&mut self, builder: &mut Builder, parsing: &Parsing) {
+    pub fn validate(&mut self, builder: &mut Builder, parsing: &Parsing, symbol_id: SymbolId) {
         if self.diagnostics.iter().any(|diag| diag.level() == DiagnosticLevel::Error) {
             return;
         }
-        if self.has_unresolved_referent(builder) {
+        if self.has_unresolved_referent(builder, symbol_id) {
             return;
         }
 
@@ -265,8 +270,8 @@ pub(crate) fn typecheck(builder: &mut Builder, symbol_id: SymbolId) -> Arc<Vec<D
     let parsing = builder.get_parsing(item.package());
     let node: AstNode = parsing.ast_node(item.location().ast_node_id());
     let is_moddef = matches!(node.payload(), AstNodePayload::ModDef(_));
-    let component_analysis = if is_moddef {
-        Some(builder.get_component_analysis(symbol_id))
+    let element_analysis = if is_moddef {
+        Some(builder.get_element_analysis(symbol_id))
     } else {
         None
     };
@@ -274,15 +279,15 @@ pub(crate) fn typecheck(builder: &mut Builder, symbol_id: SymbolId) -> Arc<Vec<D
         diagnostics.extend(typecheck_item(builder, item, &exprroots, &mut use_locations));
         let mut already_unused: IndexSet<BString> = IndexSet::new();
         collect_unused(node.clone(), &mut use_locations, &mut already_unused, &mut unused_marks, &mut diagnostics);
-        if let Some(component_analysis) = &component_analysis {
-            collect_bidirectional_drivers(builder, symbol_id, node.clone(), &mut use_locations, component_analysis, &mut diagnostics);
-            collect_irrelevant_driver_blocks(node.clone(), component_analysis, &mut diagnostics);
+        if let Some(element_analysis) = &element_analysis {
+            collect_bidirectional_drivers(builder, symbol_id, node.clone(), &mut use_locations, element_analysis, &mut diagnostics);
+            collect_irrelevant_driver_blocks(node.clone(), element_analysis, &mut diagnostics);
         }
     }
 
     if let AstNodePayload::ModDef(moddef) = node.payload() && !moddef.is_ext {
         // Unused varibles and read from sink warnings
-        let component_analysis = component_analysis.as_ref().unwrap();
+        let element_analysis = element_analysis.as_ref().unwrap();
         // When this module declares exactly one Clock-typed component,
         // regs may omit their `on` clause and are implicitly clocked
         // by it.  That implicit use is not written as an expression (no
@@ -308,12 +313,14 @@ pub(crate) fn typecheck(builder: &mut Builder, symbol_id: SymbolId) -> Arc<Vec<D
                         ) && stmt.clock().is_none()
                 )
             });
-        for (path, component) in component_analysis.components() {
+        for id in element_analysis.components() {
+            let component = element_analysis.component(id).unwrap();
+            let path = element_analysis.path_string(id);
             // An `unused` mark claims the component is never used.  If
             // the component does have use locations (or is the implicit
             // clock of a reg omitting its `on` clause), the claim is
             // false and is flagged as an error.
-            let implicitly_used = component_analysis.implicit_clock() == Some(component.id())
+            let implicitly_used = element_analysis.implicit_clock() == Some(id)
                 && has_implicitly_clocked_reg;
             // An `outgoing` port of the module itself is a sink-only
             // component: it is driven here and read only by the parent,
@@ -325,9 +332,9 @@ pub(crate) fn typecheck(builder: &mut Builder, symbol_id: SymbolId) -> Arc<Vec<D
             // so they are not caught here.  The mark itself is not a
             // read and never triggers ReadFromSink; marking a sink is
             // only ever the error below.
-            let is_outgoing_sink = component.kind() == Some(ComponentKind::Outgoing)
+            let is_outgoing_sink = component.component_kind() == ComponentKind::Outgoing
                 && component.flow() == Flow::Sink;
-            let is_outgoing_wire = component.kind() == Some(ComponentKind::OutgoingWire);
+            let is_outgoing_wire = component.component_kind() == ComponentKind::OutgoingWire;
             if unused_marks.contains_key(&path) {
                 if is_outgoing_sink {
                     for location in &unused_marks[&path] {
@@ -368,19 +375,20 @@ pub(crate) fn typecheck(builder: &mut Builder, symbol_id: SymbolId) -> Arc<Vec<D
                 // A component whose type failed to resolve is already
                 // diagnosed; do not pile an unused warning on it.
                 && component.typ().is_some()
-                && (component_analysis.implicit_clock() != Some(component.id())
+                && (element_analysis.implicit_clock() != Some(id)
                     || !has_implicitly_clocked_reg)
                 && !matches!(
-                    component.kind(),
-                    Some(ComponentKind::OutgoingReg)
-                        | Some(ComponentKind::Bus)
-                        | Some(ComponentKind::Net)
+                    component.component_kind(),
+                    ComponentKind::OutgoingReg
+                        | ComponentKind::Bus
+                        | ComponentKind::Net
                 )
             {
                 // Underline just the declared name, not the whole
                 // declaration (which can include a driver block).
                 let region = component
                     .name_region()
+                    .copied()
                     .unwrap_or_else(|| builder.get_location_region(component.location()));
                 diagnostics.push(Diagnostic::new(
                     region,
@@ -525,7 +533,7 @@ fn collect_unused(
 /// covers it.
 fn collect_irrelevant_driver_blocks(
     node: AstNode<'_>,
-    component_analysis: &ComponentAnalysis,
+    element_analysis: &ElementAnalysis,
     diagnostics: &mut Vec<Diagnostic>,
 ) {
     if matches!(
@@ -549,8 +557,16 @@ fn collect_irrelevant_driver_blocks(
             let block = &it_block.children()[0];
             // An empty block already warns via `EmptyDriverBlock`.
             if !block.children().is_empty() {
-                let owner_ids = component_analysis.components_owned_by(name.as_bstr());
-                if !walk_uses_owner(&block, component_analysis, &owner_ids, name.as_bstr()) {
+                let owner_ids: IndexSet<ElementId> = element_analysis
+                    .resolve_dotted(name.as_bstr())
+                    .map(|owner| {
+                        let mut ids = IndexSet::new();
+                        ids.insert(owner);
+                        ids.extend(element_analysis.children_of(owner).iter().copied());
+                        ids
+                    })
+                    .unwrap_or_default();
+                if !walk_uses_owner(&block, element_analysis, &owner_ids, name.as_bstr()) {
                     diagnostics.push(Diagnostic::new(
                         node.region(),
                         diagnostics::IrrelevantDriverBlock {
@@ -562,7 +578,7 @@ fn collect_irrelevant_driver_blocks(
         }
     }
     for child in node.children() {
-        collect_irrelevant_driver_blocks(child, component_analysis, diagnostics);
+        collect_irrelevant_driver_blocks(child, element_analysis, diagnostics);
     }
 }
 
@@ -573,13 +589,13 @@ fn collect_irrelevant_driver_blocks(
 /// (eg a whole-socket `:=:` side).
 fn walk_uses_owner(
     node: &AstNode<'_>,
-    component_analysis: &ComponentAnalysis,
-    owner_ids: &IndexSet<crate::analysis::component::ComponentId>,
+    element_analysis: &ElementAnalysis,
+    owner_ids: &IndexSet<ElementId>,
     owner_name: &BStr,
 ) -> bool {
-    if component_analysis
+    if element_analysis
         .component_at(node.location())
-        .is_some_and(|component| owner_ids.contains(&component.id()))
+        .is_some_and(|id| owner_ids.contains(&id))
     {
         return true;
     }
@@ -593,7 +609,7 @@ fn walk_uses_owner(
     }
     node.children()
         .into_iter()
-        .any(|child| walk_uses_owner(&child, component_analysis, owner_ids, owner_name))
+        .any(|child| walk_uses_owner(&child, element_analysis, owner_ids, owner_name))
 }
 
 fn collect_bidirectional_drivers(
@@ -601,7 +617,7 @@ fn collect_bidirectional_drivers(
     item: SymbolId,
     node: AstNode<'_>,
     use_locations: &mut IndexMap<BString, IndexSet<Location>>,
-    component_analysis: &crate::analysis::component::ComponentAnalysis,
+    element_analysis: &crate::analysis::element::ElementAnalysis,
     diagnostics: &mut Vec<Diagnostic>,
 ) {
     if let AstNodePayload::BidirectionalDriver = node.payload() {
@@ -618,7 +634,10 @@ fn collect_bidirectional_drivers(
                     find_it_context(&node).as_deref().map(BStr::new),
                 );
 
-                if let Some(comp) = component_analysis.resolve(resolved_path.as_slice().into()) {
+                if let Some(comp) = element_analysis
+                    .resolve_dotted(resolved_path.as_bstr())
+                    .and_then(|id| element_analysis.component(id))
+                {
                     if comp.can_source() {
                         use_locations.entry(resolved_path.clone()).or_default().insert(path_node.location());
                     }
@@ -630,8 +649,8 @@ fn collect_bidirectional_drivers(
                     prefix.push_str(resolved_path.to_str_lossy().as_ref());
                     prefix.push('.');
 
-                    for (comp_path, _) in component_analysis.components() {
-                        if comp_path.to_str_lossy().starts_with(&prefix) {
+                    for id in element_analysis.components() {
+                        if element_analysis.path_string(id).to_str_lossy().starts_with(&prefix) {
                             is_socket_prefix = true;
                             break;
                         }
@@ -674,10 +693,10 @@ fn collect_bidirectional_drivers(
                 prefix.push_str(resolved_path.to_str_lossy().as_ref());
                 prefix.push('.');
 
-                for (comp_path, comp) in component_analysis.components() {
-                    let comp_path_str = comp_path.to_str_lossy();
-                    if comp_path_str.starts_with(&prefix) {
-                        if comp.can_source() {
+                for id in element_analysis.components() {
+                    let comp_path = element_analysis.path_string(id);
+                    if comp_path.to_str_lossy().starts_with(&prefix) {
+                        if element_analysis.component(id).unwrap().can_source() {
                             use_locations.entry(comp_path).or_default().insert(path_node.location());
                         }
                     }
@@ -687,7 +706,7 @@ fn collect_bidirectional_drivers(
     }
 
     for child in node.children() {
-        collect_bidirectional_drivers(builder, item, child, use_locations, component_analysis, diagnostics);
+        collect_bidirectional_drivers(builder, item, child, use_locations, element_analysis, diagnostics);
     }
 }
 
@@ -783,8 +802,11 @@ pub(crate) fn build_typing(builder: &mut Builder, exprroot: ExprRoot) -> Arc<Typ
                         lhs_path = name.to_owned();
                     }
                 }
-                let component_analysis = builder.get_component_analysis(item.id());
-                match component_analysis.resolve(lhs_path.as_bstr()) {
+                let element_analysis = builder.get_element_analysis(item.id());
+                match element_analysis
+                    .resolve_dotted(lhs_path.as_bstr())
+                    .and_then(|id| element_analysis.component(id))
+                {
                     // The LHS component does not exist (already diagnosed).
                     None => {
                         skip_validate = true;
@@ -840,7 +862,7 @@ pub(crate) fn build_typing(builder: &mut Builder, exprroot: ExprRoot) -> Arc<Typ
     }
 
     if !skip_validate {
-        typing.validate(builder, &parsing);
+        typing.validate(builder, &parsing, item.id());
     }
 
     Arc::new(typing)

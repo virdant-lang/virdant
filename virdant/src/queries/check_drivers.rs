@@ -10,7 +10,7 @@ use bstr::{BString, ByteSlice};
 use indexmap::IndexMap;
 
 use crate::analysis::Location;
-use crate::analysis::component::ComponentAnalysis;
+use crate::analysis::element::ElementAnalysis;
 use crate::analysis::drivers::{Driver, DriverAnalysis};
 use crate::analysis::symbols::SymbolId;
 use crate::common::{ComponentKind, DriverType};
@@ -50,14 +50,17 @@ pub(crate) fn check_drivers(builder: &mut Builder, symbol_id: SymbolId) -> Arc<V
         }
     }
 
-    let component_analysis = builder.get_component_analysis(symbol_id);
+    let element_analysis = builder.get_element_analysis(symbol_id);
     let driver_analysis = builder.get_driver_analysis(symbol_id);
 
-    check_wrong_driver_types(builder, &driver_analysis, &component_analysis, &mut diagnostics);
+    check_wrong_driver_types(builder, &driver_analysis, &element_analysis, &mut diagnostics);
 
     let driver_locations = get_all_driver_locations(&parsing, &moddef_node);
     for (path, driver_entries) in driver_locations.iter() {
-        if let Some(component) = component_analysis.resolve(path.as_bstr()) {
+        if let Some(component) = element_analysis
+            .resolve_dotted(path.as_bstr())
+            .and_then(|id| element_analysis.component(id))
+        {
             if !component.can_sink() && driver_entries.len() > 0 {
                 for (_driver_type, location) in driver_entries {
                     let region = builder.get_location_region(location.clone());
@@ -72,14 +75,13 @@ pub(crate) fn check_drivers(builder: &mut Builder, symbol_id: SymbolId) -> Arc<V
         }
     }
 
-    for (path, component) in component_analysis.components() {
-        if matches!(
-            component.kind(),
-            Some(ComponentKind::Bus) | Some(ComponentKind::Net)
-        ) {
+    for id in element_analysis.components() {
+        let component = element_analysis.component(id).unwrap();
+        let path = element_analysis.path_string(id);
+        if component.component_kind().is_net() {
             continue;
         }
-        let drivers = driver_analysis.drivers().get(&component.id());
+        let drivers = driver_analysis.drivers().get(&id);
         if component.can_sink() {
             match drivers {
                 None => {
@@ -87,28 +89,29 @@ pub(crate) fn check_drivers(builder: &mut Builder, symbol_id: SymbolId) -> Arc<V
                     // declaration (which can include a driver block).
                     let region = component
                         .name_region()
+                        .copied()
                         .unwrap_or_else(|| builder.get_location_region(component.location()));
                     // An outgoing Clock-typed port with no definition
                     // is an undriven clock source: it originates a fresh
                     // clock rather than aliasing one, so the no-driver
                     // rule does not apply to it (`clock-provenance`).
-                    if component.typ().as_ref() == Some(&Type::Clock)
+                    if component.typ().cloned() == Some(Type::Clock)
                         && matches!(
-                            component.kind(),
-                            Some(ComponentKind::Outgoing) | Some(ComponentKind::OutgoingWire)
+                            component.component_kind(),
+                            ComponentKind::Outgoing | ComponentKind::OutgoingWire
                         )
-                        && component_analysis.clock_canonical(component.id()).is_none()
+                        && element_analysis.clock_canonical(id).is_none()
                     {
                         continue;
                     }
-                    let no_drivers_diag = match component.kind() {
-                        Some(ComponentKind::Reg) | Some(ComponentKind::OutgoingReg) => {
+                    let no_drivers_diag = match component.component_kind() {
+                        ComponentKind::Reg | ComponentKind::OutgoingReg => {
                             Some(DiagnosticPayload::NoRegDrivers(diagnostics::NoRegDrivers {
                                 target: path.clone(),
                             }))
                         }
                         // Memories are exempt: no write site required.
-                        Some(ComponentKind::Memory) => continue,
+                        ComponentKind::Memory => continue,
                         _ => Some(DiagnosticPayload::NoDrivers(diagnostics::NoDrivers {
                             target: path.clone(),
                         })),
@@ -135,7 +138,7 @@ pub(crate) fn check_drivers(builder: &mut Builder, symbol_id: SymbolId) -> Arc<V
         }
     }
 
-    check_overlapping_memory_writes(builder, &driver_analysis, &component_analysis, &mut diagnostics);
+    check_overlapping_memory_writes(builder, &driver_analysis, &element_analysis, &mut diagnostics);
 
     Arc::new(diagnostics)
 }
@@ -150,15 +153,15 @@ pub(crate) fn check_drivers(builder: &mut Builder, symbol_id: SymbolId) -> Arc<V
 fn check_overlapping_memory_writes(
     builder: &mut Builder,
     driver_analysis: &Arc<DriverAnalysis>,
-    component_analysis: &ComponentAnalysis,
+    element_analysis: &ElementAnalysis,
     diagnostics: &mut Vec<Diagnostic>,
 ) {
     for (comp_id, drivers) in driver_analysis.drivers() {
-        let Some(component) = component_analysis.component(*comp_id) else { continue };
-        if component.kind() != Some(ComponentKind::Memory) {
+        let Some(component) = element_analysis.component(*comp_id) else { continue };
+        if component.component_kind() != ComponentKind::Memory {
             continue;
         }
-        let path = component.path();
+        let path = element_analysis.path_string(*comp_id);
         for driver in drivers {
             collect_overlapping_memory_writes(builder, driver, &path, diagnostics);
         }
@@ -216,24 +219,23 @@ fn collect_overlapping_memory_writes(
 fn check_wrong_driver_types(
     builder: &mut Builder,
     driver_analysis: &Arc<DriverAnalysis>,
-    component_analysis: &ComponentAnalysis,
+    element_analysis: &ElementAnalysis,
     diagnostics: &mut Vec<Diagnostic>,
 ) {
     diagnostics.extend_from_slice(driver_analysis.diagnostics());
     for (comp_id, drivers) in driver_analysis.drivers() {
-        let Some(component) = component_analysis.component(*comp_id) else { continue };
-        let expected = match component.kind() {
-            Some(ComponentKind::Reg) | Some(ComponentKind::OutgoingReg) => DriverType::Latched,
+        let Some(component) = element_analysis.component(*comp_id) else { continue };
+        let expected = match component.component_kind() {
+            ComponentKind::Reg | ComponentKind::OutgoingReg => DriverType::Latched,
             // Memory writes commit on the clock edge; `:=` is accepted
             // with a `MemoryAssignInsteadOfLassign` warning instead of a
             // `WrongDriverType` error.
-            Some(ComponentKind::Memory) => DriverType::Latched,
-            Some(ComponentKind::Wire) | Some(ComponentKind::Incoming)
-            | Some(ComponentKind::Outgoing) | Some(ComponentKind::OutgoingWire)
-            | Some(ComponentKind::Bus) | Some(ComponentKind::Net) => DriverType::Continuous,
-            None => continue,
+            ComponentKind::Memory => DriverType::Latched,
+            ComponentKind::Wire | ComponentKind::Incoming
+            | ComponentKind::Outgoing | ComponentKind::OutgoingWire
+            | ComponentKind::Bus | ComponentKind::Net => DriverType::Continuous,
         };
-        let path = component.path();
+        let path = element_analysis.path_string(*comp_id);
         for driver in drivers {
             collect_wrong_driver_type_errors(builder, driver, expected, &path, diagnostics);
         }

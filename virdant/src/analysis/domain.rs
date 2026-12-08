@@ -3,14 +3,14 @@
 
 use std::cmp::Ordering;
 
-use crate::analysis::component::ComponentId;
+use bstr::BString;
 
 /// The clock a `Sync` domain is clocked by: a clock *class*, the
 /// equivalence class of Clock-typed things under the relation generated
 /// by the module's clock sources and its clock definitions.
 ///
-/// A concrete class is named by its canonical source: the component id
-/// of the incoming clock port, platform clock port, instance clock
+/// A concrete class is named by its canonical source: the module-view
+/// path of the incoming clock port, platform clock port, instance clock
 /// output, or generating builtin that introduces the identity.  Two
 /// Clock-typed components denote the same class exactly when they
 /// resolve to the same canonical source; the clock checker's binding
@@ -22,11 +22,11 @@ use crate::analysis::component::ComponentId;
 /// class inside its own view — in particular it is incomparable with
 /// every concrete class — and it is substituted (or left unbound, which
 /// the parent's view treats as `Async`) at the instantiation site.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Clock {
-    /// A concrete clock class, named by its canonical source component
-    /// of the enclosing module's `ComponentAnalysis`.
-    Class(ComponentId),
+    /// A concrete clock class, named by the module-view path of its
+    /// canonical source component.
+    Class(BString),
     /// An abstract clock variable: never sourced, never equal to a
     /// concrete class.
     Var(u32),
@@ -54,10 +54,10 @@ pub enum Clock {
 /// a clock is a value on its own clock.  Domains never cross module
 /// boundaries: a submodule's internal `Sync` domains are mapped onto
 /// the parent's clocks by the definitions that drive the submodule's
-/// clock ports.  To render a domain for a diagnostic, resolve the
-/// class's canonical source path through the enclosing
-/// `ComponentAnalysis`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+/// clock ports.  A concrete class is already named by the module-view
+/// path of its canonical source, so rendering a domain for a
+/// diagnostic needs no further lookup.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Domain {
     /// Clocked by the clock class `k`.
     Sync(Clock),
@@ -70,11 +70,11 @@ pub enum Domain {
 }
 
 impl Clock {
-    /// The canonical source component of a concrete class, or `None`
+    /// The canonical source path of a concrete class, or `None`
     /// for an abstract clock variable.
-    pub fn class(&self) -> Option<ComponentId> {
+    pub fn class(&self) -> Option<&BString> {
         match self {
-            Clock::Class(component_id) => Some(*component_id),
+            Clock::Class(path) => Some(path),
             Clock::Var(_) => None,
         }
     }
@@ -87,8 +87,8 @@ impl Clock {
 
 impl Domain {
     /// Constructs the domain clocked by the concrete class whose
-    /// canonical source is the component `clock`.
-    pub fn sync(clock: ComponentId) -> Domain {
+    /// canonical source is the component at `clock`.
+    pub fn sync(clock: BString) -> Domain {
         Domain::Sync(Clock::Class(clock))
     }
 
@@ -99,7 +99,7 @@ impl Domain {
     }
 
     /// The concrete clock class this domain is bound to, if any.
-    pub fn clock(&self) -> Option<ComponentId> {
+    pub fn clock(&self) -> Option<&BString> {
         match self {
             Domain::Sync(clock) => clock.class(),
             Domain::Async | Domain::Constant => None,
@@ -132,9 +132,9 @@ impl Domain {
     /// classes is `Async`.
     pub fn lub(a: &Domain, b: &Domain) -> Domain {
         match (a, b) {
-            _ if a == b => *a,
-            (Domain::Constant, other) | (other, Domain::Constant) => *other,
-            (Domain::Sync(Clock::Var(_)), other) | (other, Domain::Sync(Clock::Var(_))) => *other,
+            _ if a == b => a.clone(),
+            (Domain::Constant, other) | (other, Domain::Constant) => other.clone(),
+            (Domain::Sync(Clock::Var(_)), other) | (other, Domain::Sync(Clock::Var(_))) => other.clone(),
             (Domain::Sync(_), Domain::Async) | (Domain::Async, Domain::Sync(_)) => Domain::Async,
             _ => Domain::Async,
         }
@@ -145,9 +145,9 @@ impl Domain {
     /// distinct clock domains is `Constant`.
     pub fn glb(a: &Domain, b: &Domain) -> Domain {
         match (a, b) {
-            _ if a == b => *a,
-            (Domain::Async, other) | (other, Domain::Async) => *other,
-            (Domain::Sync(Clock::Var(_)), other) | (other, Domain::Sync(Clock::Var(_))) => *other,
+            _ if a == b => a.clone(),
+            (Domain::Async, other) | (other, Domain::Async) => other.clone(),
+            (Domain::Sync(Clock::Var(_)), other) | (other, Domain::Sync(Clock::Var(_))) => other.clone(),
             _ => Domain::Constant,
         }
     }

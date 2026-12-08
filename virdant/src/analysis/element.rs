@@ -10,6 +10,7 @@ use crate::analysis::symbols::SymbolId;
 use crate::common::source::Region;
 use crate::common::{ComponentKind, Flow};
 use crate::db::Builder;
+use crate::diagnostics::Diagnostic;
 use crate::types::Type;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -169,6 +170,7 @@ pub struct ElementAnalysis {
     clock_canonical: IndexMap<ElementId, ElementId>,
     platform: Option<SymbolId>,
     references: IndexMap<Location, (ElementId, ReferenceKind)>,
+    diagnostics: Vec<Diagnostic>,
 
     component_elements: IndexMap<ComponentId, ElementId>,
 }
@@ -235,6 +237,48 @@ impl ElementAnalysis {
             .map(|(id, element)| (*id, element))
     }
 
+    pub fn components(&self) -> Vec<ElementId> {
+        self.subtree(self.root)
+            .into_iter()
+            .filter(|&id| self.is_component(id))
+            .collect()
+    }
+
+    pub fn component_at(&self, location: Location) -> Option<ElementId> {
+        self.references
+            .get(&location)
+            .map(|(id, _)| *id)
+    }
+
+    pub fn resolve_names(&self, segments: &[BString]) -> Option<ElementId> {
+        self.resolve(&ElementPath::from_names(segments.to_vec()))
+    }
+
+    pub fn type_of_names(&self, segments: &[BString]) -> Option<Type> {
+        self.resolve_names(segments)
+            .and_then(|id| self.component(id))
+            .and_then(|e| e.typ.clone())
+    }
+
+    pub(crate) fn resolve_dotted(&self, path: &BStr) -> Option<ElementId> {
+        let segments: Vec<BString> = path
+            .split(|&b| b == b'.')
+            .map(BString::from)
+            .collect();
+        self.resolve_names(&segments)
+    }
+
+    pub(crate) fn type_of_dotted(&self, path: &BStr) -> Option<Type> {
+        self.resolve_dotted(path)
+            .and_then(|id| self.component(id))
+            .and_then(|e| e.typ.clone())
+    }
+
+    pub fn clock_canonical_by_path(&self, path: &BStr) -> Option<ElementId> {
+        self.resolve_dotted(path)
+            .and_then(|id| self.clock_canonical(id))
+    }
+
     pub fn resolve(&self, path: &ElementPath) -> Option<ElementId> {
         let mut cur = self.root;
         for segment in path.segments() {
@@ -292,6 +336,10 @@ impl ElementAnalysis {
         self.platform
     }
 
+    pub fn diagnostics(&self) -> &[Diagnostic] {
+        self.diagnostics.as_slice()
+    }
+
     pub fn references(&self) -> &IndexMap<Location, (ElementId, ReferenceKind)> {
         &self.references
     }
@@ -344,6 +392,7 @@ impl ElementAnalysis {
             clock_canonical: IndexMap::new(),
             platform: None,
             references: IndexMap::new(),
+            diagnostics: Vec::new(),
             component_elements: IndexMap::new(),
         };
         analysis.insert_root(moddef_location);
@@ -536,5 +585,7 @@ impl ElementAnalysis {
                 )
             })
             .collect();
+
+        self.diagnostics = component_analysis.diagnostics();
     }
 }

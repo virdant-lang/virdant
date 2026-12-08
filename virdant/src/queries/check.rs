@@ -510,8 +510,8 @@ pub(crate) fn check(builder: &mut Builder) -> Arc<Vec<Diagnostic>> {
 
     for item in symboltable.items() {
         if item.kind == SymbolKind::ModDef {
-            let component_analysis = builder.get_component_analysis(item.id());
-            diagnostics.extend(component_analysis.diagnostics());
+            let element_analysis = builder.get_element_analysis(item.id());
+            diagnostics.extend(element_analysis.diagnostics().iter().cloned());
         }
         diagnostics.extend(builder.typecheck(item.id()).iter().cloned());
 
@@ -1367,24 +1367,21 @@ fn check_connection_nodes(
                 .path()
                 .map(|p| resolve_it_path_to_owned(parsing.string(p), it_context));
             if let (Some(lhs_path), Some(rhs_path)) = (lhs_path, rhs_path) {
-                let component_analysis = builder.get_component_analysis(item);
-                let lhs_component = component_analysis.resolve(lhs_path.as_bstr());
-                let rhs_component = component_analysis.resolve(rhs_path.as_bstr());
-                let is_net = |component: &Option<crate::analysis::component::Component>| {
+                let element_analysis = builder.get_element_analysis(item);
+                let lhs_component = element_analysis
+                    .resolve_dotted(lhs_path.as_bstr())
+                    .and_then(|id| element_analysis.component(id));
+                let rhs_component = element_analysis
+                    .resolve_dotted(rhs_path.as_bstr())
+                    .and_then(|id| element_analysis.component(id));
+                let is_net = |component: &Option<&crate::analysis::element::Element>| {
                     component
-                        .as_ref()
-                        .map(|component| {
-                            matches!(
-                                component.kind(),
-                                Some(crate::common::ComponentKind::Bus)
-                                    | Some(crate::common::ComponentKind::Net)
-                            )
-                        })
+                        .map(|component| component.component_kind().is_net())
                         .unwrap_or(false)
                 };
                 if is_net(&lhs_component) && is_net(&rhs_component) {
-                    let lhs_typ = lhs_component.as_ref().and_then(|component| component.typ());
-                    let rhs_typ = rhs_component.as_ref().and_then(|component| component.typ());
+                    let lhs_typ = lhs_component.and_then(|component| component.typ().cloned());
+                    let rhs_typ = rhs_component.and_then(|component| component.typ().cloned());
                     if let (Some(lhs_typ), Some(rhs_typ)) = (lhs_typ, rhs_typ) {
                         if lhs_typ != rhs_typ {
                             diagnostics.push(Diagnostic::new(
@@ -1583,11 +1580,12 @@ fn check_memory_images(builder: &mut Builder, diagnostics: &mut Vec<Diagnostic>)
         if item.kind() != SymbolKind::ModDef {
             continue;
         }
-        let component_analysis = builder.get_component_analysis(item.id());
+        let element_analysis = builder.get_element_analysis(item.id());
         let location = item.location();
         let parsing = builder.get_parsing(location.package());
-        for (_path, component) in component_analysis.components() {
-            if component.kind() != Some(crate::common::ComponentKind::Memory) {
+        for id in element_analysis.components() {
+            let component = element_analysis.component(id).unwrap();
+            if component.component_kind() != crate::common::ComponentKind::Memory {
                 continue;
             }
             let Some(depth) = component.depth() else { continue };
@@ -1600,14 +1598,14 @@ fn check_memory_images(builder: &mut Builder, diagnostics: &mut Vec<Diagnostic>)
                 continue;
             };
             let elem_width = match component.typ() {
-                Some(crate::types::Type::Word(width)) => width,
+                Some(crate::types::Type::Word(width)) => *width,
                 _ => continue,
             };
             if elem_width > 64 {
                 diagnostics.push(Diagnostic::new(
                     arg_region,
                     diagnostics::MemoryImageNotSupported {
-                        component: component.path(),
+                        component: element_analysis.path_string(id),
                         reason: format!(
                             "element widths above 64 bits are not supported for images in v1 (Word[{elem_width}])"
                         ).into(),
@@ -1639,7 +1637,7 @@ fn check_memory_images(builder: &mut Builder, diagnostics: &mut Vec<Diagnostic>)
                             diagnostics.push(Diagnostic::new(
                                 arg_region,
                                 diagnostics::MemoryImageNotSupported {
-                                    component: component.path(),
+                                    component: element_analysis.path_string(id),
                                     reason: reason.into(),
                                 },
                             ));
@@ -1655,7 +1653,7 @@ fn check_memory_images(builder: &mut Builder, diagnostics: &mut Vec<Diagnostic>)
                             diagnostics.push(Diagnostic::new(
                                 arg_region,
                                 diagnostics::MemoryImageNotSupported {
-                                    component: component.path(),
+                                    component: element_analysis.path_string(id),
                                     reason: "raw binary images need an element width of at most 64 bits in v1"
                                         .into(),
                                 },
@@ -1669,7 +1667,7 @@ fn check_memory_images(builder: &mut Builder, diagnostics: &mut Vec<Diagnostic>)
                 diagnostics.push(Diagnostic::new(
                     arg_region,
                     diagnostics::MemoryImageTooLong {
-                        component: component.path(),
+                        component: element_analysis.path_string(id),
                         path: image_arg,
                         depth,
                     },
@@ -1698,19 +1696,20 @@ fn check_memory_styles(builder: &mut Builder, diagnostics: &mut Vec<Diagnostic>)
         if item.kind() != SymbolKind::ModDef {
             continue;
         }
-        let component_analysis = builder.get_component_analysis(item.id());
+        let element_analysis = builder.get_element_analysis(item.id());
         let dependency_graph = builder.get_dependency_graph(item.id());
         let location = item.location();
         let parsing = builder.get_parsing(location.package());
         // Component paths by id, to name the combinational readers in
         // diagnostics.
-        let mut paths: IndexMap<crate::analysis::component::ComponentId, BString> =
+        let mut paths: IndexMap<crate::analysis::element::ElementId, BString> =
             IndexMap::new();
-        for (_path, component) in component_analysis.components() {
-            paths.insert(component.id(), component.path());
+        for id in element_analysis.components() {
+            paths.insert(id, element_analysis.path_string(id));
         }
-        for (_path, component) in component_analysis.components() {
-            if component.kind() != Some(crate::common::ComponentKind::Memory) {
+        for id in element_analysis.components() {
+            let component = element_analysis.component(id).unwrap();
+            if component.component_kind() != crate::common::ComponentKind::Memory {
                 continue;
             }
             let Some((value, arg_region)) = memory_style_annotation(
@@ -1723,7 +1722,7 @@ fn check_memory_styles(builder: &mut Builder, diagnostics: &mut Vec<Diagnostic>)
                 diagnostics.push(Diagnostic::new(
                     arg_region,
                     diagnostics::MemoryStyleInvalid {
-                        component: component.path(),
+                        component: element_analysis.path_string(id),
                         value,
                     },
                 ));
@@ -1739,7 +1738,7 @@ fn check_memory_styles(builder: &mut Builder, diagnostics: &mut Vec<Diagnostic>)
             // in any combinational driver (`it := mem[addr]`, guards of
             // combinational drivers, platform `default` expressions) is
             // an asynchronous read port, which it cannot.
-            let memory_id = component.id();
+            let memory_id = id;
             let readers: Vec<BString> = dependency_graph
                 .edges()
                 .iter()
@@ -1758,7 +1757,7 @@ fn check_memory_styles(builder: &mut Builder, diagnostics: &mut Vec<Diagnostic>)
                 diagnostics.push(Diagnostic::new(
                     arg_region,
                     diagnostics::MemoryStyleBlockAsyncRead {
-                        component: component.path(),
+                        component: element_analysis.path_string(id),
                         readers,
                     },
                 ));

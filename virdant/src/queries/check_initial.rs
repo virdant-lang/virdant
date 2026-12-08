@@ -24,7 +24,7 @@ use std::sync::Arc;
 
 use indexmap::IndexSet;
 
-use crate::analysis::component::{ComponentAnalysis, ComponentId};
+use crate::analysis::element::{ElementAnalysis, ElementId};
 use crate::analysis::domain::Domain;
 use crate::analysis::drivers::{Driver, DriverAnalysis};
 use crate::analysis::Location;
@@ -57,38 +57,35 @@ pub(crate) fn check_initial(builder: &mut Builder, symbol_id: SymbolId) -> Arc<V
         _ => return Arc::new(diagnostics),
     }
 
-    let component_analysis = builder.get_component_analysis(symbol_id);
+    let element_analysis = builder.get_element_analysis(symbol_id);
     let driver_analysis = builder.get_driver_analysis(symbol_id);
-    let mut clocking = constant_clocking(builder, symbol_id, &component_analysis, &driver_analysis);
+    let mut clocking = constant_clocking(builder, symbol_id, &element_analysis, &driver_analysis);
 
     for (comp_id, locs) in driver_analysis.initials() {
-        let Some(component) = component_analysis.component(*comp_id) else { continue };
+        let Some(component) = element_analysis.component(*comp_id) else { continue };
 
         // `initial` on a memory is not supported: contents come from
         // `@image`/`@image_hex`/`@image_inline`.
-        if component.kind() == Some(ComponentKind::Memory) {
+        if component.component_kind() == ComponentKind::Memory {
             for loc in locs {
                 diagnostics.push(Diagnostic::new(
                     initial_stmt_region(builder, loc),
                     diagnostics::MemoryInitialUnsupported {
-                        component: component.path(),
+                        component: element_analysis.path_string(*comp_id),
                     },
                 ));
             }
             continue;
         }
 
-        let is_reg = matches!(
-            component.kind(),
-            Some(ComponentKind::Reg | ComponentKind::OutgoingReg),
-        );
+        let is_reg = component.component_kind().is_register();
 
         if !is_reg {
             for loc in locs {
                 diagnostics.push(Diagnostic::new(
                     initial_stmt_region(builder, loc),
                     diagnostics::InitialForNonReg {
-                        target: component.path(),
+                        target: element_analysis.path_string(*comp_id),
                     },
                 ));
             }
@@ -111,7 +108,7 @@ pub(crate) fn check_initial(builder: &mut Builder, symbol_id: SymbolId) -> Arc<V
                 diagnostics.push(Diagnostic::new(
                     initial_stmt_region(builder, loc),
                     diagnostics::InitialNotConstant {
-                        target: component.path(),
+                        target: element_analysis.path_string(*comp_id),
                     },
                 ));
             }
@@ -121,7 +118,7 @@ pub(crate) fn check_initial(builder: &mut Builder, symbol_id: SymbolId) -> Arc<V
             diagnostics.push(Diagnostic::new(
                 initial_stmt_region(builder, loc),
                 diagnostics::InitialMultiple {
-                    target: component.path(),
+                    target: element_analysis.path_string(*comp_id),
                 },
             ));
         }
@@ -154,23 +151,21 @@ pub(crate) fn initial_stmt_region(builder: &mut Builder, rhs_loc: &Location) -> 
 fn constant_clocking(
     builder: &mut Builder,
     symbol_id: SymbolId,
-    component_analysis: &Arc<ComponentAnalysis>,
+    element_analysis: &Arc<ElementAnalysis>,
     driver_analysis: &Arc<DriverAnalysis>,
 ) -> Clocking {
-    let mut constant_ids: IndexSet<ComponentId> = IndexSet::new();
-    let candidates: Vec<(ComponentId, Location)> = driver_analysis
+    let mut constant_ids: IndexSet<ElementId> = IndexSet::new();
+    let candidates: Vec<(ElementId, Location)> = driver_analysis
         .drivers()
         .iter()
         .filter_map(|(comp_id, drivers)| {
-            let component = component_analysis.component(*comp_id)?;
+            let component = element_analysis.component(*comp_id)?;
             if !matches!(
-                component.kind(),
-                Some(
-                    ComponentKind::Wire
-                        | ComponentKind::OutgoingWire
-                        | ComponentKind::Outgoing
-                        | ComponentKind::Net
-                ),
+                component.component_kind(),
+                ComponentKind::Wire
+                    | ComponentKind::OutgoingWire
+                    | ComponentKind::Outgoing
+                    | ComponentKind::Net,
             ) {
                 return None;
             }
@@ -186,7 +181,7 @@ fn constant_clocking(
     loop {
         let mut clocking = Clocking::new(
             builder.get_symboltable().symbol(symbol_id).clone(),
-            component_analysis.clone(),
+            element_analysis.clone(),
         );
         clocking.set_constant_components(constant_ids.clone());
         let mut changed = false;

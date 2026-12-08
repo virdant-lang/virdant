@@ -12,7 +12,7 @@ use std::sync::Arc;
 use bstr::BString;
 use indexmap::{IndexMap, IndexSet};
 
-use crate::analysis::component::{Component, ComponentAnalysis, ComponentId};
+use crate::analysis::element::{ElementAnalysis, ElementId};
 use crate::analysis::domain::Domain;
 use crate::analysis::symbols::Symbol;
 use crate::analysis::Location;
@@ -24,7 +24,7 @@ use crate::syntax::ast::{AstNode, AstNodeId};
 #[derive(Debug)]
 pub struct Clocking {
     item: Symbol,
-    component_analysis: Arc<ComponentAnalysis>,
+    element_analysis: Arc<ElementAnalysis>,
     /// Memoized domain per AST node, `None` for "unknown / not
     /// checked" (unresolvable references, subtrees whose operands
     /// conflicted, or errors reported elsewhere).  Domains are
@@ -44,27 +44,27 @@ pub struct Clocking {
     /// without this memo one bad guard would be reported once per
     /// driver beneath it.  Keyed by (guard, driven component), the
     /// guard named by its canonical [`Location`].
-    guard_checks: IndexSet<(Location, ComponentId)>,
+    guard_checks: IndexSet<(Location, ElementId)>,
     diagnostics: Vec<Diagnostic>,
     /// The parent-view domains of the module's submodule-owned
     /// components, assigned by the submodule clock binding (see
     /// `check::bind_submodule_clocks`).  Components absent from this
     /// map have no parent-view domain and are not checked.
-    submodule_domains: IndexMap<ComponentId, Domain>,
+    submodule_domains: IndexMap<ElementId, Domain>,
     /// Components whose values are provably constant: a reference to
     /// one infers `Domain::Constant`.  Seeded by
     /// `check_initial::constant_clocking`, which owns the definition.
-    constant_components: IndexSet<ComponentId>,
+    constant_components: IndexSet<ElementId>,
     /// Whether checking was skipped for this module (`@unsafe_clocks`,
     /// or one of the single-domain fast paths).
     skipped: bool,
 }
 
 impl Clocking {
-    pub(crate) fn new(item: Symbol, component_analysis: Arc<ComponentAnalysis>) -> Clocking {
+    pub(crate) fn new(item: Symbol, element_analysis: Arc<ElementAnalysis>) -> Clocking {
         Clocking {
             item,
-            component_analysis,
+            element_analysis,
             domains: IndexMap::new(),
             in_progress: IndexSet::new(),
             next_var: 1,
@@ -88,7 +88,7 @@ impl Clocking {
     /// expression was not checked (skipped module, uninferable
     /// subtree, or an error reported elsewhere).
     pub fn domain_of(&self, node_id: AstNodeId) -> Option<Domain> {
-        self.domains.get(&node_id).copied().flatten()
+        self.domains.get(&node_id).cloned().flatten()
     }
 
     /// Infers the domain of a standalone expression subtree.
@@ -110,18 +110,18 @@ impl Clocking {
     /// Seeds the set of provably-constant components (see the field's
     /// docs).  Callers building the set re-seed a fresh `Clocking` per
     /// round: domains memoized before the set grew are stale.
-    pub fn set_constant_components(&mut self, ids: IndexSet<ComponentId>) {
+    pub fn set_constant_components(&mut self, ids: IndexSet<ElementId>) {
         self.constant_components = ids;
     }
 
     /// The domain of a reference to `component`: `Constant` when the
     /// component is provably constant, its declared/inferred domain
     /// otherwise.
-    pub(crate) fn constant_or_component_domain(&self, component: &Component) -> Option<Domain> {
-        if self.constant_components.contains(&component.id()) {
+    pub(crate) fn constant_or_component_domain(&self, id: ElementId) -> Option<Domain> {
+        if self.constant_components.contains(&id) {
             Some(Domain::Constant)
         } else {
-            self.component_domain(component)
+            self.component_domain(id)
         }
     }
 
@@ -129,7 +129,7 @@ impl Clocking {
     /// change once recorded: a conflicting re-annotation is a bug in
     /// the checking pass (a redundant consistent one is tolerated).
     pub fn annotate(&mut self, node_id: AstNodeId, domain: Domain) {
-        let previous = self.domains.insert(node_id, Some(domain));
+        let previous = self.domains.insert(node_id, Some(domain.clone()));
         if let Some(Some(previous_domain)) = previous {
             if previous_domain != domain {
                 panic!(
@@ -155,8 +155,7 @@ impl Clocking {
             Domain::Sync(clock) => {
                 let path = clock
                     .class()
-                    .and_then(|clock| self.component_analysis.component(clock))
-                    .map(|component| component.path())
+                    .cloned()
                     .unwrap_or_else(|| BString::from("<?clock?>"));
                 format!("clocked by `{}`", path).into()
             }
@@ -165,17 +164,21 @@ impl Clocking {
         }
     }
 
-    pub(crate) fn component_analysis(&self) -> &ComponentAnalysis {
-        &self.component_analysis
+    pub(crate) fn element_analysis(&self) -> &ElementAnalysis {
+        &self.element_analysis
     }
 
     /// The clock domain of a component in this module's view: the
     /// submodule-bound domain for a submodule-owned component (see
     /// `submodule_domains`), else the component's declared domain.
-    pub(crate) fn component_domain(&self, component: &Component) -> Option<Domain> {
+    pub(crate) fn component_domain(&self, id: ElementId) -> Option<Domain> {
         self.submodule_domains
-            .get(&component.id())
-            .copied()
-            .or_else(|| component.domain().copied())
+            .get(&id)
+            .cloned()
+            .or_else(|| {
+                self.element_analysis
+                    .component(id)
+                    .and_then(|element| element.domain().cloned())
+            })
     }
 }

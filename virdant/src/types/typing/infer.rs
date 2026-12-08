@@ -482,10 +482,10 @@ impl Typing {
         // component; the index must be exactly `Word[k]` where
         // `depth == 2^k`, and the result is the element type.
         {
-            let component_analysis = builder.get_component_analysis(self.item.id());
-            if let Some(component) = component_analysis.component_at(subject.location()) {
-                if component.kind() == Some(ComponentKind::Memory) {
-                    return self.infer_memory_read_dyn(builder, context, node, &subject, &index, component.clone());
+            let element_analysis = builder.get_element_analysis(self.item.id());
+            if let Some(memory) = element_analysis.component_at(subject.location()) {
+                if element_analysis.component(memory).unwrap().component_kind() == ComponentKind::Memory {
+                    return self.infer_memory_read_dyn(builder, context, node, &subject, &index, memory);
                 }
             }
         }
@@ -541,14 +541,15 @@ impl Typing {
     /// not the element width.
     fn tag_memory_subject(
         &mut self,
-        component: &crate::analysis::component::Component,
+        memory: ElementId,
+        path: BString,
         subject: &AstNode<'_>,
         elem_typ: &Type,
     ) {
-        let referent = Referent::Component(component.id());
+        let referent = Referent::Component(memory);
         self.tags
             .insert(subject.location(), Tag::ReferentResolution(referent));
-        self.use_component(component.path().as_bstr(), subject.location());
+        self.use_component(path.as_bstr(), subject.location());
         // Annotate the subject like `infer_reference` would: the node
         // is an expression in the tree, and the validate pass flags
         // un-annotated expression nodes.  (The element type is nominal
@@ -567,9 +568,11 @@ impl Typing {
         node: &AstNode<'_>,
         subject: &AstNode<'_>,
         index: &AstNode<'_>,
-        component: crate::analysis::component::Component,
+        memory: ElementId,
     ) -> Result<Option<Type>, ()> {
-        let Some(element_typ) = component.typ() else {
+        let element_analysis = builder.get_element_analysis(self.item.id());
+        let memory_element = element_analysis.component(memory).unwrap();
+        let Some(element_typ) = memory_element.typ().cloned() else {
             // The memory's element type failed to resolve; the type
             // index already diagnosed it at the declaration.  Record
             // the referent so the validate pass's
@@ -577,19 +580,19 @@ impl Typing {
             // instead of flagging "Missing annotation".
             self.tags.insert(
                 subject.location(),
-                Tag::ReferentResolution(Referent::Component(component.id())),
+                Tag::ReferentResolution(Referent::Component(memory)),
             );
-            self.use_component(component.path().as_bstr(), subject.location());
+            self.use_component(element_analysis.path_string(memory).as_bstr(), subject.location());
             return Err(());
         };
-        self.tag_memory_subject(&component, subject, &element_typ);
+        self.tag_memory_subject(memory, element_analysis.path_string(memory), subject, &element_typ);
         self.annotate(node, &element_typ);
         // An invalid depth was already diagnosed at the declaration;
         // the node keeps its (element) type.  Type the index so its
         // nodes carry annotations, and flag it if it stays
         // uninferred so the validate pass does not cascade "Missing
         // annotation" noise.
-        let Some(depth) = component.depth() else {
+        let Some(depth) = memory_element.depth() else {
             if matches!(self.infer(builder, context.clone(), index), Ok(None)) {
                 self.flag_cant_infer(index);
             }
@@ -607,7 +610,7 @@ impl Typing {
                 self.diagnostics.push(Diagnostic::new(
                     index.region(),
                     diagnostics::MemoryIndexWidth {
-                        component: component.path(),
+                        component: element_analysis.path_string(memory),
                         expected: k,
                         got: format!("{actual}").into(),
                     },
@@ -628,13 +631,15 @@ impl Typing {
     /// is the element type; the index must name a word in range.
     fn infer_memory_read_const(
         &mut self,
-        _builder: &mut Builder,
+        builder: &mut Builder,
         node: &AstNode<'_>,
         subject: &AstNode<'_>,
         index: payload::ExprIndex,
-        component: crate::analysis::component::Component,
+        memory: ElementId,
     ) -> Result<Option<Type>, ()> {
-        let Some(element_typ) = component.typ() else {
+        let element_analysis = builder.get_element_analysis(self.item.id());
+        let memory_element = element_analysis.component(memory).unwrap();
+        let Some(element_typ) = memory_element.typ().cloned() else {
             // The memory's element type failed to resolve; the type
             // index already diagnosed it at the declaration.  Record
             // the referent so the validate pass's
@@ -642,14 +647,14 @@ impl Typing {
             // instead of flagging "Missing annotation".
             self.tags.insert(
                 subject.location(),
-                Tag::ReferentResolution(Referent::Component(component.id())),
+                Tag::ReferentResolution(Referent::Component(memory)),
             );
-            self.use_component(component.path().as_bstr(), subject.location());
+            self.use_component(element_analysis.path_string(memory).as_bstr(), subject.location());
             return Err(());
         };
-        self.tag_memory_subject(&component, subject, &element_typ);
+        self.tag_memory_subject(memory, element_analysis.path_string(memory), subject, &element_typ);
         self.annotate(node, &element_typ);
-        let Some(depth) = component.depth() else {
+        let Some(depth) = memory_element.depth() else {
             return Err(());
         };
 
@@ -681,10 +686,10 @@ impl Typing {
         // A memory read at a constant index: the
         // result is the element type; the index must be in range.
         {
-            let component_analysis = builder.get_component_analysis(self.item.id());
-            if let Some(component) = component_analysis.component_at(subject.location()) {
-                if component.kind() == Some(ComponentKind::Memory) {
-                    return self.infer_memory_read_const(builder, node, &subject, index, component.clone());
+            let element_analysis = builder.get_element_analysis(self.item.id());
+            if let Some(memory) = element_analysis.component_at(subject.location()) {
+                if element_analysis.component(memory).unwrap().component_kind() == ComponentKind::Memory {
+                    return self.infer_memory_read_const(builder, node, &subject, index, memory);
                 }
             }
         }
@@ -742,13 +747,13 @@ impl Typing {
         // A memory cannot be sliced: index it to a
         // word first, then slice the word.
         {
-            let component_analysis = builder.get_component_analysis(self.item.id());
-            if let Some(component) = component_analysis.component_at(subject.location()) {
-                if component.kind() == Some(ComponentKind::Memory) {
+            let element_analysis = builder.get_element_analysis(self.item.id());
+            if let Some(memory) = element_analysis.component_at(subject.location()) {
+                if element_analysis.component(memory).unwrap().component_kind() == ComponentKind::Memory {
                     self.diagnostics.push(Diagnostic::new(
                         node.region(),
                         diagnostics::MemoryUsedWithoutIndex {
-                            component: component.path(),
+                            component: element_analysis.path_string(memory),
                         },
                     ));
                     return Err(());
@@ -1036,23 +1041,21 @@ impl Typing {
         node: &AstNode<'p>,
     ) -> Result<Option<Type>, ()> {
         let path_node = node.child(0);
-        let component_analysis = builder.get_component_analysis(self.item.id());
-        let Some(component) = component_analysis.component_at(path_node.location()) else {
+        let element_analysis = builder.get_element_analysis(self.item.id());
+        let Some(id) = element_analysis.component_at(path_node.location()) else {
             self.flag_tap_not_on_net(node);
             return Err(());
         };
-        if !matches!(
-            component.kind(),
-            Some(ComponentKind::Bus) | Some(ComponentKind::Net)
-        ) {
+        let component = element_analysis.component(id).unwrap();
+        if !component.component_kind().is_net() {
             self.flag_tap_not_on_net(node);
             return Err(());
         }
-        let referent = Referent::Component(component.id());
+        let referent = Referent::Component(id);
         self.tags
             .insert(path_node.location(), Tag::ReferentResolution(referent));
-        self.use_component(component.path().as_bstr(), node.location());
-        if let Some(typ) = component.typ() {
+        self.use_component(element_analysis.path_string(id).as_bstr(), node.location());
+        if let Some(typ) = component.typ().cloned() {
             self.annotate(node, &typ);
             Ok(Some(typ))
         } else {
@@ -1075,26 +1078,25 @@ impl Typing {
         context: TypingContext,
         node: &AstNode<'p>,
     ) -> Result<Option<Type>, ()> {
-        // Use ComponentAnalysis to resolve the reference by AST location.
-        // The component analysis already resolved "it" during reference
-        // collection, so no string manipulation is needed here.
-        let component_analysis = builder.get_component_analysis(self.item.id());
-        if let Some(component) = component_analysis.component_at(node.location()) {
-            if component.kind() == Some(ComponentKind::Memory) {
+        // Resolve the reference by AST location through
+        // `ElementAnalysis::component_at`, which reads the collected
+        // references map (so `it`- and dotted-qualified references need
+        // no string manipulation here).
+        let element_analysis = builder.get_element_analysis(self.item.id());
+        if let Some(id) = element_analysis.component_at(node.location()) {
+            let component = element_analysis.component(id).unwrap();
+            if component.component_kind() == ComponentKind::Memory {
                 // A memory is readable only through indexing:
                 // `mem[dyn i]` / `mem[c]`.
                 self.diagnostics.push(Diagnostic::new(
                     node.region(),
                     diagnostics::MemoryUsedWithoutIndex {
-                        component: component.path(),
+                        component: element_analysis.path_string(id),
                     },
                 ));
                 return Err(());
             }
-            if matches!(
-                component.kind(),
-                Some(ComponentKind::Bus) | Some(ComponentKind::Net)
-            ) {
+            if component.component_kind().is_net() {
                 self.diagnostics.push(Diagnostic::new(
                     node.region(),
                     diagnostics::NetReadWithoutTap {
@@ -1103,11 +1105,11 @@ impl Typing {
                 ));
                 return Err(());
             }
-            let referent = Referent::Component(component.id());
+            let referent = Referent::Component(id);
             self.tags
                 .insert(node.location(), Tag::ReferentResolution(referent));
-            self.use_component(component.path().as_bstr(), node.location());
-            if let Some(typ) = component.typ() {
+            self.use_component(element_analysis.path_string(id).as_bstr(), node.location());
+            if let Some(typ) = component.typ().cloned() {
                 self.annotate(&node, &typ);
                 Ok(Some(typ))
             } else {

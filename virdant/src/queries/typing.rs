@@ -11,14 +11,16 @@ use crate::syntax::ast::AstNode;
 use crate::syntax::payload::AstNodePayload;
 
 pub(crate) fn build_typing_context(builder: &mut Builder, item: SymbolId) -> TypingContext {
-    let component_analysis = builder.get_component_analysis(item);
+    let element_analysis = builder.get_element_analysis(item);
 
     // TODO How does this need to get used?
     let _typedefs = builder.get_typedefs();
 
     let mut context = TypingContext::new();
-    for (path, component) in component_analysis.components() {
-        context = context.push_component(path, component.id(), component.typ());
+    for id in element_analysis.components() {
+        let element = element_analysis.component(id).unwrap();
+        let path = element_analysis.path_string(id);
+        context = context.push_component(path, id, element.typ().cloned());
     }
 
     context
@@ -89,8 +91,8 @@ pub(crate) fn build_expected_type(builder: &mut Builder, exprroot: ExprRoot) -> 
             let moddef = symboltable
                 .resolve_item_in_package(moddef_name, location.package())
                 .unwrap();
-            let component_analysis = builder.get_component_analysis(moddef.id());
-            component_analysis.type_of(lhs_path.as_bstr())
+            let element_analysis = builder.get_element_analysis(moddef.id());
+            element_analysis.type_of_dotted(lhs_path.as_bstr())
         }
         // An `on <CLOCK> { ... }` region of a memory body: the clock
         // expression is typed exactly like a component's `on` clause.
@@ -138,14 +140,16 @@ pub(crate) fn build_expected_type(builder: &mut Builder, exprroot: ExprRoot) -> 
             let moddef = symboltable
                 .resolve_item_in_package(moddef_name, location.package())
                 .unwrap();
-            let component_analysis = builder.get_component_analysis(moddef.id());
-            let component = component_analysis.resolve(lhs_path.as_bstr())?;
+            let element_analysis = builder.get_element_analysis(moddef.id());
+            let component = element_analysis
+                .resolve_dotted(lhs_path.as_bstr())
+                .and_then(|id| element_analysis.component(id))?;
             let children = parent_node.children();
             // The written expression is always the last child (the
             // middle child, a dynamic index, exists only for `[dyn ...]`).
             if node.id() == children.last()?.id() {
                 // The written expression: the element type.
-                component.typ()
+                component.typ().cloned()
             } else {
                 // A dynamic index: exactly `Word[k]`.
                 component

@@ -93,6 +93,21 @@ pub enum ComponentKind {
     Net,
 }
 
+impl ComponentKind {
+    /// Whether this kind is a tristate net kind: a `Bus` or a `Net`,
+    /// whose read is a tap and whose value can come from more than one
+    /// driver.
+    pub fn is_net(self) -> bool {
+        matches!(self, ComponentKind::Bus | ComponentKind::Net)
+    }
+
+    /// Whether this kind is a register kind: a `Reg` or an
+    /// `OutgoingReg`, which only takes latched drivers.
+    pub fn is_register(self) -> bool {
+        matches!(self, ComponentKind::Reg | ComponentKind::OutgoingReg)
+    }
+}
+
 #[derive(Copy, Clone, PartialEq, Eq, Debug, Hash)]
 pub enum BinOp {
     LogicalAnd,

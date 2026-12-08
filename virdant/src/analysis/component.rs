@@ -1302,7 +1302,9 @@ pub(crate) fn build_component_analysis(builder: &mut Builder, moddef: SymbolId) 
             continue;
         }
         let domain = match component_analysis.clock_canonical.get(&component.id) {
-            Some(source) => Some(Domain::sync(*source)),
+            Some(source) => component_analysis
+                .component(*source)
+                .map(|clock| Domain::sync(clock.path.clone())),
             None if component.submodule_owned
                 && component.kind == Some(ComponentKind::Incoming) =>
             {
@@ -1413,7 +1415,13 @@ pub(crate) fn build_component_analysis(builder: &mut Builder, moddef: SymbolId) 
                     component_analysis.resolve(parsing.string(interned))
                 })
                 .filter(|clock| clock.typ.as_ref() == Some(&Type::Clock))
-                .and_then(|clock| component_analysis.clock_canonical.get(&clock.id).copied());
+                .and_then(|clock| {
+                    component_analysis
+                        .clock_canonical
+                        .get(&clock.id)
+                        .and_then(|source| component_analysis.component(*source))
+                        .map(|clock| clock.path.clone())
+                });
             if let Some(class_source) = clock_class {
                 if let Some((_, component)) = component_analysis
                     .components
@@ -1432,7 +1440,13 @@ pub(crate) fn build_component_analysis(builder: &mut Builder, moddef: SymbolId) 
         let clock_class = component_analysis
             .resolve(clock_path.as_bstr())
             .filter(|clock| clock.typ.as_ref() == Some(&Type::Clock))
-            .and_then(|clock| component_analysis.clock_canonical.get(&clock.id).copied());
+            .and_then(|clock| {
+                component_analysis
+                    .clock_canonical
+                    .get(&clock.id)
+                    .and_then(|source| component_analysis.component(*source))
+                    .map(|clock| clock.path.clone())
+            });
         if let Some(class_source) = clock_class
             && let Some((_, component)) = component_analysis
                 .components
@@ -1452,7 +1466,11 @@ pub(crate) fn build_component_analysis(builder: &mut Builder, moddef: SymbolId) 
     // Domains left as `None` — the inherited components, and every
     // component of a zero- or multi-clock module — are the clock
     // checker's business.
-    if let Some(implicit_clock_id) = component_analysis.implicit_clock() {
+    if let Some(implicit_clock) = component_analysis
+        .implicit_clock()
+        .and_then(|id| component_analysis.component(id))
+        .map(|clock| clock.path.clone())
+    {
         for (_, component) in component_analysis.components.iter_mut() {
             if component.submodule_owned {
                 continue;
@@ -1461,7 +1479,7 @@ pub(crate) fn build_component_analysis(builder: &mut Builder, moddef: SymbolId) 
                 continue;
             }
             if component.domain.is_none() {
-                component.domain = Some(Domain::sync(implicit_clock_id));
+                component.domain = Some(Domain::sync(implicit_clock.clone()));
             }
         }
     }
@@ -1513,7 +1531,13 @@ pub(crate) fn build_component_analysis(builder: &mut Builder, moddef: SymbolId) 
                 component_analysis
                     .resolve(clock_path.as_bstr())
                     .filter(|clock| clock.typ.as_ref() == Some(&Type::Clock))
-                    .and_then(|clock| component_analysis.clock_canonical.get(&clock.id).copied())
+                    .and_then(|clock| {
+                        component_analysis
+                            .clock_canonical
+                            .get(&clock.id)
+                            .and_then(|source| component_analysis.component(*source))
+                            .map(|clock| clock.path.clone())
+                    })
             });
         if let Some(class_source) = clock_class
             && let Some((_, component)) = component_analysis

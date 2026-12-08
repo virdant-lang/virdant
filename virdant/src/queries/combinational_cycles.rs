@@ -29,6 +29,7 @@
 
 use std::sync::Arc;
 
+use bstr::ByteSlice;
 use indexmap::{IndexMap, IndexSet};
 
 use crate::analysis::dependency::EdgeKind;
@@ -88,7 +89,7 @@ fn build_potentiality(
     moddef: SymbolId,
 ) -> PotentialityGraph {
     let dep_graph = builder.get_dependency_graph(moddef);
-    let component_analysis = builder.get_component_analysis(moddef);
+    let element_analysis = builder.get_element_analysis(moddef);
     let dependson_analysis = builder.get_dependson_analysis(moddef);
 
     let mut edges: IndexMap<bstr::BString, Vec<bstr::BString>> = IndexMap::new();
@@ -117,25 +118,22 @@ fn build_potentiality(
     // target appears in its own RHS or in an enclosing guard is a
     // genuine one-component combinational loop.
     for (source, edge_list) in dep_graph.edges() {
-        let Some(src_comp) = component_analysis.component(*source) else {
-            continue;
-        };
-        let src_path = src_comp.path();
+        let src_path = element_analysis.path_string(*source);
         for edge in edge_list {
             if edge.kind != EdgeKind::Combinational {
                 continue;
             }
-            let Some(dep_comp) = component_analysis.component(edge.dependee) else {
-                continue;
-            };
-            let dep_path = dep_comp.path();
+            let dep_path = element_analysis.path_string(edge.dependee);
+            let dep_location = element_analysis
+                .element(edge.dependee)
+                .map(|element| element.location());
             add_local(
                 &mut edges,
                 &mut local_edges,
                 &mut actual_edges,
                 &src_path,
                 &dep_path,
-                Some(edge.site.unwrap_or_else(|| dep_comp.location())),
+                edge.site.or(dep_location),
             );
         }
     }
@@ -291,14 +289,15 @@ fn component_region(
     moddef: SymbolId,
     component_path: &bstr::BString,
 ) -> crate::common::source::Region {
-    let component_analysis = builder.get_component_analysis(moddef);
-    for (path, component) in component_analysis.components() {
-        if &path == component_path {
-            if let Some(region) = component.name_region() {
-                return region;
-            }
-            return builder.get_location_region(component.location());
+    let element_analysis = builder.get_element_analysis(moddef);
+    if let Some(component) = element_analysis
+        .resolve_dotted(component_path.as_bstr())
+        .and_then(|id| element_analysis.component(id))
+    {
+        if let Some(region) = component.name_region().copied() {
+            return region;
         }
+        return builder.get_location_region(component.location());
     }
     moddef_region(builder, moddef)
 }

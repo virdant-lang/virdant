@@ -13,7 +13,7 @@ use indexmap::IndexSet;
 
 use crate::analysis::component::Component;
 use crate::analysis::component::ComponentAnalysis;
-use crate::analysis::component::ComponentId;
+use crate::analysis::element::{ElementAnalysis, ElementId};
 use crate::analysis::Location;
 use crate::analysis::symbols::SymbolId;
 use crate::common::{ComponentKind, DriverType};
@@ -30,21 +30,21 @@ use crate::syntax::payload::AstNodePayload;
 /// to a bound name inside the `let`'s body contribute edges to the
 /// binding's references instead of the name itself (which is not a
 /// component).
-pub(crate) type LetEnv = IndexMap<BString, Vec<ComponentId>>;
+pub(crate) type LetEnv = IndexMap<BString, Vec<ElementId>>;
 
 /// A dependency graph over the signals of a single module.
 #[derive(Debug, Clone)]
 pub struct DependencyGraph {
     /// All components in the module.
-    nodes: IndexSet<ComponentId>,
+    nodes: IndexSet<ElementId>,
 
     /// For each component, the components it depends on.
-    edges: IndexMap<ComponentId, Vec<DependencyEdge>>,
+    edges: IndexMap<ElementId, Vec<DependencyEdge>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct DependencyEdge {
-    pub dependee: ComponentId,
+    pub dependee: ElementId,
     pub kind: EdgeKind,
     /// Where the dependency was written: the driver statement (or
     /// socket link, or platform `default` expression) that produced
@@ -65,15 +65,15 @@ pub enum EdgeKind {
 }
 
 impl DependencyGraph {
-    pub fn nodes(&self) -> &IndexSet<ComponentId> {
+    pub fn nodes(&self) -> &IndexSet<ElementId> {
         &self.nodes
     }
 
-    pub fn edges(&self) -> &IndexMap<ComponentId, Vec<DependencyEdge>> {
+    pub fn edges(&self) -> &IndexMap<ElementId, Vec<DependencyEdge>> {
         &self.edges
     }
 
-    pub fn dependencies_of(&self, component: ComponentId) -> Option<&[DependencyEdge]> {
+    pub fn dependencies_of(&self, component: ElementId) -> Option<&[DependencyEdge]> {
         self.edges.get(&component).map(|v| v.as_slice())
     }
 }
@@ -86,25 +86,25 @@ pub(crate) fn build_dependency_graph(
     builder: &mut Builder,
     symbol_id: SymbolId,
 ) -> Arc<DependencyGraph> {
-    let component_analysis = builder.get_component_analysis(symbol_id);
+    let element_analysis = builder.get_element_analysis(symbol_id);
     let symboltable = builder.get_symboltable();
     let location = symboltable.symbol(symbol_id).location();
     let parsing = builder.get_parsing(location.package());
     let item_ast = parsing.ast_node(location.ast_node_id());
 
     // Collect all components as nodes.
-    let mut nodes: IndexSet<ComponentId> = IndexSet::new();
-    for (_, component) in component_analysis.components() {
-        nodes.insert(component.id());
+    let mut nodes: IndexSet<ElementId> = IndexSet::new();
+    for id in element_analysis.components() {
+        nodes.insert(id);
     }
 
     // Collect edges.
-    let mut edges: IndexMap<ComponentId, Vec<DependencyEdge>> = IndexMap::new();
+    let mut edges: IndexMap<ElementId, Vec<DependencyEdge>> = IndexMap::new();
 
     // 1. Edges from drivers.
     collect_driver_edges(
         &item_ast.children(),
-        &component_analysis,
+        &element_analysis,
         &mut edges,
         None,
         &[],
@@ -116,11 +116,12 @@ pub(crate) fn build_dependency_graph(
     // outgoing port has no driver statement in the module's own AST;
     // its driver is the platform's default expression, which may
     // reference components.
-    for (_path, component) in component_analysis.components() {
+    for id in element_analysis.components() {
+        let component = element_analysis.component(id).unwrap();
         if !component.synthetic() {
             continue;
         }
-        if component.kind() != Some(ComponentKind::Outgoing) {
+        if component.component_kind() != ComponentKind::Outgoing {
             continue;
         }
         let Some(expr_location) = component.default_expr() else { continue };
@@ -128,9 +129,9 @@ pub(crate) fn build_dependency_graph(
         let expr_node = expr_parsing.ast_node(expr_location.ast_node_id());
         collect_references_in_expr(
             &expr_node,
-            &component_analysis,
+            &element_analysis,
             &mut edges,
-            component.id(),
+            id,
             EdgeKind::Combinational,
             None,
             None,
@@ -157,10 +158,10 @@ pub(crate) fn build_dependency_graph(
 #[allow(clippy::too_many_arguments)]
 fn collect_driver_edges(
     stmts: &[AstNode<'_>],
-    component_analysis: &ComponentAnalysis,
-    edges: &mut IndexMap<ComponentId, Vec<DependencyEdge>>,
+    element_analysis: &ElementAnalysis,
+    edges: &mut IndexMap<ElementId, Vec<DependencyEdge>>,
     it_context: Option<&BStr>,
-    cond_refs: &[ComponentId],
+    cond_refs: &[ElementId],
     let_env: Option<&LetEnv>,
     site: Option<Location>,
 ) {
@@ -170,8 +171,8 @@ fn collect_driver_edges(
                 let Some(target) = stmt.target() else { continue };
                 let mut target_str = stmt.parsing.string(target).to_owned();
                 resolve_it_path(&mut target_str, it_context);
-                let Some(target_component) =
-                    component_analysis.resolve(target_str.as_bstr())
+                let Some(target) =
+                    element_analysis.resolve_dotted(target_str.as_bstr())
                 else {
                     continue;
                 };
@@ -186,9 +187,9 @@ fn collect_driver_edges(
                 if let Some(expr_node) = stmt.driver() {
                     collect_references_in_expr(
                         &expr_node,
-                        component_analysis,
+                        element_analysis,
                         edges,
-                        target_component.id(),
+                        target,
                         edge_kind,
                         it_context,
                         let_env,
@@ -199,7 +200,7 @@ fn collect_driver_edges(
                 // The target also depends on every guard/subject of the
                 // enclosing `if`/`match` statements.
                 for cond in cond_refs {
-                    add_edge(edges, target_component.id(), *cond, edge_kind, driver_site);
+                    add_edge(edges, target, *cond, edge_kind, driver_site);
                 }
             }
             AstNodePayload::BidirectionalDriver => {
@@ -216,7 +217,8 @@ fn collect_driver_edges(
                 let lhs_prefix = format!("{}.", lhs_str.to_str_lossy());
                 let rhs_prefix = format!("{}.", rhs_str.to_str_lossy());
 
-                for (lhs_full_path, lhs_component) in component_analysis.components() {
+                for lhs_id in element_analysis.components() {
+                    let lhs_full_path = element_analysis.path_string(lhs_id);
                     let lhs_path_str = lhs_full_path.to_str_lossy();
                     if !lhs_path_str.starts_with(&lhs_prefix) {
                         continue;
@@ -225,8 +227,8 @@ fn collect_driver_edges(
                     let rhs_full_path = BString::from(
                         format!("{}{}", rhs_prefix, suffix).into_bytes(),
                     );
-                    let Some(rhs_component) =
-                        component_analysis.resolve(rhs_full_path.as_bstr())
+                    let Some(rhs_id) =
+                        element_analysis.resolve_dotted(rhs_full_path.as_bstr())
                     else {
                         continue;
                     };
@@ -244,21 +246,24 @@ fn collect_driver_edges(
                     // receiver is the `Sink` side.  The kinds agree in both
                     // cases.  Degenerate pairs (both sides driving or both
                     // reading the channel) get no edge.
-                    match (lhs_component.kind(), rhs_component.kind()) {
-                        (Some(ComponentKind::Outgoing), Some(ComponentKind::Incoming)) => {
+                    match (
+                        element_analysis.component(lhs_id).unwrap().component_kind(),
+                        element_analysis.component(rhs_id).unwrap().component_kind(),
+                    ) {
+                        (ComponentKind::Outgoing, ComponentKind::Incoming) => {
                             add_edge(
                                 edges,
-                                rhs_component.id(),
-                                lhs_component.id(),
+                                rhs_id,
+                                lhs_id,
                                 EdgeKind::Combinational,
                                 Some(stmt.location()),
                             );
                         }
-                        (Some(ComponentKind::Incoming), Some(ComponentKind::Outgoing)) => {
+                        (ComponentKind::Incoming, ComponentKind::Outgoing) => {
                             add_edge(
                                 edges,
-                                lhs_component.id(),
-                                rhs_component.id(),
+                                lhs_id,
+                                rhs_id,
                                 EdgeKind::Combinational,
                                 Some(stmt.location()),
                             );
@@ -289,7 +294,7 @@ fn collect_driver_edges(
                     };
                     collect_driver_edges(
                         &block.children(),
-                        component_analysis,
+                        element_analysis,
                         edges,
                         Some(name_with_context.as_bstr()),
                         cond_refs,
@@ -313,7 +318,7 @@ fn collect_driver_edges(
                         };
                         collect_driver_edges(
                             &block.children(),
-                            component_analysis,
+                            element_analysis,
                             edges,
                             Some(name_with_context.as_bstr()),
                             cond_refs,
@@ -338,7 +343,7 @@ fn collect_driver_edges(
                         let block = &child.children()[0];
                         collect_driver_edges(
                             &block.children(),
-                            component_analysis,
+                            element_analysis,
                             edges,
                             Some(name_with_context.as_bstr()),
                             cond_refs,
@@ -356,7 +361,7 @@ fn collect_driver_edges(
                         // check both read this graph.
                         collect_driver_edges(
                             &child.children(),
-                            component_analysis,
+                            element_analysis,
                             edges,
                             Some(name_with_context.as_bstr()),
                             cond_refs,
@@ -376,7 +381,7 @@ fn collect_driver_edges(
                 if let Some(block) = children.get(1) {
                     collect_driver_edges(
                         &block.children(),
-                        component_analysis,
+                        element_analysis,
                         edges,
                         it_context,
                         cond_refs,
@@ -398,8 +403,8 @@ fn collect_driver_edges(
                 let Some(target) = stmt.target() else { continue };
                 let mut target_str = stmt.parsing.string(target).to_owned();
                 resolve_it_path(&mut target_str, it_context);
-                let Some(target_component) =
-                    component_analysis.resolve(target_str.as_bstr())
+                let Some(target) =
+                    element_analysis.resolve_dotted(target_str.as_bstr())
                 else {
                     continue;
                 };
@@ -409,25 +414,25 @@ fn collect_driver_edges(
                 if let Some(index_node) = stmt.driver_index() {
                     for dependee in collect_cond_refs_in_expr(
                         &index_node,
-                        component_analysis,
+                        element_analysis,
                         it_context,
                         let_env,
                     ) {
-                        add_edge(edges, target_component.id(), dependee, edge_kind, Some(stmt.location()));
+                        add_edge(edges, target, dependee, edge_kind, Some(stmt.location()));
                     }
                 }
                 if let Some(rhs_node) = stmt.driver() {
                     for dependee in collect_cond_refs_in_expr(
                         &rhs_node,
-                        component_analysis,
+                        element_analysis,
                         it_context,
                         let_env,
                     ) {
-                        add_edge(edges, target_component.id(), dependee, edge_kind, Some(stmt.location()));
+                        add_edge(edges, target, dependee, edge_kind, Some(stmt.location()));
                     }
                 }
                 for cond in cond_refs {
-                    add_edge(edges, target_component.id(), *cond, edge_kind, Some(stmt.location()));
+                    add_edge(edges, target, *cond, edge_kind, Some(stmt.location()));
                 }
             }
             AstNodePayload::If => {
@@ -436,12 +441,12 @@ fn collect_driver_edges(
                     // A `when` arm's drivers also depend on the guard's
                     // referenced components; an `else` arm only on the
                     // conditions of enclosing `if`/`match` statements.
-                    let mut arm_cond_refs: Vec<ComponentId> =
+                    let mut arm_cond_refs: Vec<ElementId> =
                         cond_refs.to_vec();
                     if let Some(guard_node) = guard {
                         arm_cond_refs.extend(collect_cond_refs_in_expr(
                             guard_node,
-                            component_analysis,
+                            element_analysis,
                             it_context,
                             let_env,
                         ));
@@ -456,7 +461,7 @@ fn collect_driver_edges(
                     };
                     collect_driver_edges(
                         &body_stmts,
-                        component_analysis,
+                        element_analysis,
                         edges,
                         it_context,
                         &arm_cond_refs,
@@ -468,11 +473,11 @@ fn collect_driver_edges(
             AstNodePayload::Match => {
                 let children = stmt.children();
                 // The subject (child 0) conditions every arm's drivers.
-                let mut arm_cond_refs: Vec<ComponentId> = cond_refs.to_vec();
+                let mut arm_cond_refs: Vec<ElementId> = cond_refs.to_vec();
                 if let Some(subject) = children.first() {
                     arm_cond_refs.extend(collect_cond_refs_in_expr(
                         subject,
-                        component_analysis,
+                        element_analysis,
                         it_context,
                         let_env,
                     ));
@@ -488,7 +493,7 @@ fn collect_driver_edges(
                     };
                     collect_driver_edges(
                         &body_stmts,
-                        component_analysis,
+                        element_analysis,
                         edges,
                         it_context,
                         &arm_cond_refs,
@@ -500,7 +505,7 @@ fn collect_driver_edges(
             AstNodePayload::ModDefStmtBlock => {
                 collect_driver_edges(
                     &stmt.children(),
-                    component_analysis,
+                    element_analysis,
                     edges,
                     it_context,
                     cond_refs,
@@ -523,7 +528,7 @@ fn collect_driver_edges(
                     let Some(rhs) = binding.let_binding_expr() else { continue };
                     let refs = collect_cond_refs_in_expr(
                         &rhs,
-                        component_analysis,
+                        element_analysis,
                         it_context,
                         Some(&env),
                     );
@@ -540,7 +545,7 @@ fn collect_driver_edges(
                 };
                 collect_driver_edges(
                     &body_stmts,
-                    component_analysis,
+                    element_analysis,
                     edges,
                     it_context,
                     cond_refs,
@@ -559,12 +564,12 @@ fn collect_driver_edges(
 /// which condition every driver inside their arms.
 fn collect_cond_refs_in_expr(
     expr: &AstNode<'_>,
-    component_analysis: &ComponentAnalysis,
+    element_analysis: &ElementAnalysis,
     it_context: Option<&BStr>,
     let_env: Option<&LetEnv>,
-) -> Vec<ComponentId> {
+) -> Vec<ElementId> {
     let parsing = expr.parsing;
-    let mut out: Vec<ComponentId> = vec![];
+    let mut out: Vec<ElementId> = vec![];
     let mut stack: Vec<crate::syntax::ast::AstNodeId> = vec![expr.id()];
     while let Some(node_id) = stack.pop() {
         let node = parsing.ast_node(node_id);
@@ -590,10 +595,10 @@ fn collect_cond_refs_in_expr(
                 ) {
                     continue;
                 }
-                if let Some(component) =
-                    component_analysis.resolve(name.as_bstr())
+                if let Some(id) =
+                    element_analysis.resolve_dotted(name.as_bstr())
                 {
-                    out.push(component.id());
+                    out.push(id);
                 }
             }
         }
@@ -608,9 +613,9 @@ fn collect_cond_refs_in_expr(
 /// that resolves to a known component.
 fn collect_references_in_expr(
     expr: &AstNode<'_>,
-    component_analysis: &ComponentAnalysis,
-    edges: &mut IndexMap<ComponentId, Vec<DependencyEdge>>,
-    target: ComponentId,
+    element_analysis: &ElementAnalysis,
+    edges: &mut IndexMap<ElementId, Vec<DependencyEdge>>,
+    target: ElementId,
     edge_kind: EdgeKind,
     it_context: Option<&BStr>,
     let_env: Option<&LetEnv>,
@@ -647,9 +652,9 @@ fn collect_references_in_expr(
                     continue;
                 }
                 if let Some(dependee) =
-                    component_analysis.resolve(name.as_bstr())
+                    element_analysis.resolve_dotted(name.as_bstr())
                 {
-                    add_edge(edges, target, dependee.id(), edge_kind, site);
+                    add_edge(edges, target, dependee, edge_kind, site);
                 }
             }
         }
@@ -664,9 +669,9 @@ fn collect_references_in_expr(
 // ---------------------------------------------------------------------------
 
 fn add_edge(
-    edges: &mut IndexMap<ComponentId, Vec<DependencyEdge>>,
-    source: ComponentId,
-    dependee: ComponentId,
+    edges: &mut IndexMap<ElementId, Vec<DependencyEdge>>,
+    source: ElementId,
+    dependee: ElementId,
     kind: EdgeKind,
     site: Option<Location>,
 ) {

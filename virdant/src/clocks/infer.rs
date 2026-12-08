@@ -17,7 +17,7 @@ impl Clocking {
     /// Infers the domain of a subexpression (memoized).
     pub(super) fn infer(&mut self, node: &AstNode<'_>) -> Option<Domain> {
         if let Some(memo) = self.domains.get(&node.id()) {
-            return *memo;
+            return memo.clone();
         }
         if !self.in_progress.insert(node.id()) {
             // Degenerate self-reference (e.g. `let x = x`): refuse to
@@ -26,8 +26,8 @@ impl Clocking {
         }
         let domain = self.compute(node);
         self.in_progress.shift_remove(&node.id());
-        match domain {
-            Some(domain) => self.annotate(node.id(), domain),
+        match &domain {
+            Some(domain) => self.annotate(node.id(), domain.clone()),
             None => self.annotate_unknown(node.id()),
         }
         domain
@@ -98,7 +98,7 @@ impl Clocking {
                 let subject_domain = self.infer(&subject)?;
                 let index = children.get(1)?;
                 let index_domain = self.infer(index);
-                self.join(node, vec![Some(subject_domain), index_domain])?;
+                self.join(node, vec![Some(subject_domain.clone()), index_domain])?;
                 Some(subject_domain)
             }
 
@@ -157,8 +157,8 @@ impl Clocking {
     /// typechecker).  `resolve_binding` applies the lexical shadowing
     /// rule between pattern bindings and `let`s.
     fn infer_reference(&mut self, node: &AstNode<'_>) -> Option<Domain> {
-        if let Some(component) = self.component_analysis().component_at(node.location()) {
-            return self.constant_or_component_domain(&component);
+        if let Some(id) = self.element_analysis().component_at(node.location()) {
+            return self.constant_or_component_domain(id);
         }
         let path = node.path()?;
         let name = node.parsing().string(path);
@@ -174,19 +174,19 @@ impl Clocking {
             // references — still names a component of this module:
             // resolve it by name.
             None => self
-                .component_analysis()
-                .resolve(name)
-                .and_then(|component| self.constant_or_component_domain(&component)),
+                .element_analysis()
+                .resolve_dotted(name.as_bstr())
+                .and_then(|id| self.constant_or_component_domain(id)),
         }
     }
 
     /// `bus.tap`: the tapped component's domain.
     fn infer_tap(&mut self, node: &AstNode<'_>) -> Option<Domain> {
         let path_node = node.tapped()?;
-        let component = self
-            .component_analysis()
+        let id = self
+            .element_analysis()
             .component_at(path_node.location())?;
-        self.component_domain(&component)
+        self.component_domain(id)
     }
 
     fn infer_fn(&mut self, node: &AstNode<'_>) -> Option<Domain> {
@@ -275,22 +275,22 @@ impl Clocking {
         let mut result: Option<Domain> = None;
         let mut conflicted = false;
         for part in parts.into_iter().flatten() {
-            match result {
+            match &result {
                 None => result = Some(part),
                 Some(current) => {
-                    if let (Domain::Sync(clock_a), Domain::Sync(clock_b)) = (current, part) {
+                    if let (Domain::Sync(clock_a), Domain::Sync(clock_b)) = (current, &part) {
                         if clock_a != clock_b && !conflicted {
                             conflicted = true;
                             self.diagnostics.push(Diagnostic::new(
                                 node.region(),
                                 diagnostics::DomainMismatch {
-                                    left: self.render_domain(&current),
+                                    left: self.render_domain(current),
                                     right: self.render_domain(&part),
                                 },
                             ));
                         }
                     } else {
-                        result = Some(Domain::lub(&current, &part));
+                        result = Some(Domain::lub(current, &part));
                     }
                 }
             }

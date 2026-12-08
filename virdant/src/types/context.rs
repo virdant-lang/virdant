@@ -4,7 +4,7 @@
 
 use bstr::BString;
 
-use crate::analysis::component::ComponentId;
+use crate::analysis::element::ElementId;
 use crate::analysis::Location;
 use crate::types::Type;
 
@@ -15,7 +15,7 @@ pub struct TypingContext {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Referent {
-    Component(ComponentId),
+    Component(ElementId),
     Local(Location),
 }
 
@@ -37,7 +37,7 @@ impl TypingContext {
         None
     }
 
-    pub fn push_component(mut self, name: BString, component_id: ComponentId, typ: Option<Type>) -> TypingContext {
+    pub fn push_component(mut self, name: BString, component_id: ElementId, typ: Option<Type>) -> TypingContext {
         self.context.push((name, (Referent::Component(component_id), typ)));
         self
     }

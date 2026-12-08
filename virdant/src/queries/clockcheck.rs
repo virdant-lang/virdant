@@ -13,9 +13,9 @@ use crate::analysis::symbols::SymbolId;
 pub(crate) fn clockcheck(builder: &mut Builder, symbol_id: SymbolId) -> Arc<Clocking> {
     let symboltable = builder.get_symboltable();
     let symbol = symboltable.symbol(symbol_id).clone();
-    let component_analysis = builder.get_component_analysis(symbol_id);
+    let element_analysis = builder.get_element_analysis(symbol_id);
 
-    let mut clocking = Clocking::new(symbol, component_analysis);
+    let mut clocking = Clocking::new(symbol, element_analysis);
     clocking.check(builder);
     Arc::new(clocking)
 }

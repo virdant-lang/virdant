@@ -7,7 +7,7 @@
 
 use super::*;
 use bstr::{BString, ByteSlice};
-use crate::analysis::component::{Component, ComponentAnalysis, ComponentId};
+use crate::analysis::element::{ElementAnalysis, ElementId};
 use crate::analysis::domain::Clock;
 use crate::analysis::dependency::resolve_it_path_to_owned;
 use crate::common::source::Region;
@@ -43,7 +43,7 @@ impl Clocking {
         // computed by the component analysis's clock-class resolution:
         // a module may acquire clocks internally, from
         // the clock outputs of its instances, and such clocks count.
-        let clock_count = self.component_analysis().clock_count();
+        let clock_count = self.element_analysis().clock_count();
         let has_submodules = contains_submodule(node);
 
         // Submodule clock binding must run before everything else: the
@@ -182,22 +182,28 @@ impl Clocking {
             ) else {
                 continue;
             };
-            let child_analysis = builder.get_component_analysis(submodule_symbol.id());
+            let child_analysis = builder.get_element_analysis(submodule_symbol.id());
 
             let mut instance_prefix = bstr::BString::from(instance_name.clone());
             instance_prefix.push(b'.');
-            let mut flexible_components: Vec<ComponentId> = vec![];
-            for (child_path, child_component) in child_analysis.components() {
-                let Some(child_domain) = child_component.domain() else { continue };
+            let mut flexible_components: Vec<ElementId> = vec![];
+            for child_id in child_analysis.components() {
+                let child_path = child_analysis.path_string(child_id);
+                let Some(child_domain) = child_analysis
+                    .component(child_id)
+                    .and_then(|e| e.domain().cloned())
+                else {
+                    continue;
+                };
                 let mut parent_path = instance_prefix.clone();
                 parent_path.extend_from_slice(&child_path);
-                let Some(parent_component) =
-                    self.component_analysis().resolve(parent_path.as_bstr())
+                let Some(parent_id) =
+                    self.element_analysis().resolve_dotted(parent_path.as_bstr())
                 else {
                     continue;
                 };
                 let mapped = match child_domain {
-                    Domain::Async | Domain::Constant => Some(*child_domain),
+                    Domain::Async | Domain::Constant => Some(child_domain),
                     // A flexible child's components are clocked by the
                     // child's clock variable: the parent-side abstract
                     // variable stands in until pinning substitutes it.
@@ -205,24 +211,26 @@ impl Clocking {
                     // A child component clocked by the child's clock
                     // class `c` takes the class bound to the parent-side
                     // component `<instance>.c`.
-                    Domain::Sync(Clock::Class(child_clock)) => child_analysis
-                        .component(*child_clock)
-                        .map(|clock| clock.path())
-                        .and_then(|clock_path| {
-                            let mut port_path = instance_prefix.clone();
-                            port_path.extend_from_slice(&clock_path);
-                            self.component_analysis()
-                                .resolve(port_path.as_bstr())
-                                .and_then(|port| {
-                                    self.component_analysis().clock_canonical(port.id())
-                                })
-                                .map(Domain::sync)
-                        }),
+                    Domain::Sync(Clock::Class(child_clock)) => {
+                        let mut port_path = instance_prefix.clone();
+                        port_path.extend_from_slice(&child_clock);
+                        self.element_analysis()
+                            .resolve_dotted(port_path.as_bstr())
+                            .and_then(|port| {
+                                self.element_analysis()
+                                    .clock_canonical(port)
+                                    .map(|canonical| {
+                                        self.element_analysis().path_string(canonical)
+                                    })
+                            })
+                            .map(Domain::sync)
+                    }
                 };
                 if let Some(domain) = mapped {
-                    self.submodule_domains.insert(parent_component.id(), domain);
-                    if matches!(domain, Domain::Sync(Clock::Var(_))) {
-                        flexible_components.push(parent_component.id());
+                    let flexible = matches!(domain, Domain::Sync(Clock::Var(_)));
+                    self.submodule_domains.insert(parent_id, domain);
+                    if flexible {
+                        flexible_components.push(parent_id);
                     }
                 }
             }
@@ -242,9 +250,11 @@ impl Clocking {
     /// socketdef's clock variable, grouped under the instance's name —
     /// resolved per usage like flexible submodule instances.
     fn flexible_socket_instances(&self, builder: &mut Builder) -> Vec<FlexibleInstance> {
-        let mut groups: IndexMap<BString, Vec<ComponentId>> = IndexMap::new();
+        let mut groups: IndexMap<BString, Vec<ElementId>> = IndexMap::new();
         let mut regions: IndexMap<BString, Region> = IndexMap::new();
-        for (path, component) in self.component_analysis().components() {
+        for id in self.element_analysis().components() {
+            let component = self.element_analysis().component(id).unwrap();
+            let path = self.element_analysis().path_string(id);
             if !component.socket_channel()
                 || component.submodule_owned()
                 || !matches!(component.domain(), Some(Domain::Sync(Clock::Var(_))))
@@ -301,7 +311,7 @@ impl Clocking {
     /// module requires explicit clauses.
     fn flag_unclad_components<S: Into<BString> + Clone>(&mut self, node: &AstNode<'_>, reason: S) {
         for (name, region) in
-            unclad_components(node, node.parsing(), self.component_analysis())
+            unclad_components(node, node.parsing(), self.element_analysis())
         {
             self.diagnostics.push(Diagnostic::new(
                 region,
@@ -334,7 +344,7 @@ impl Clocking {
         &mut self,
         builder: &mut Builder,
         node: &AstNode<'_>,
-        context: Option<ComponentId>,
+        context: Option<ElementId>,
         guards: &[(Domain, Location)],
         conditional: bool,
     ) {
@@ -345,9 +355,8 @@ impl Clocking {
                 }
                 let name = node.parsing().string(payload.name.text);
                 let context = self
-                    .component_analysis()
-                    .resolve(name.as_bstr())
-                    .map(|component| component.id());
+                    .element_analysis()
+                    .resolve_dotted(name.as_bstr());
                 for child in node.children() {
                     self.walk(builder, &child, context, guards, conditional);
                 }
@@ -357,9 +366,8 @@ impl Clocking {
                 // its channels (`it.ack := it.req`).
                 let name = node.parsing().string(payload.name);
                 let context = self
-                    .component_analysis()
-                    .resolve(name.as_bstr())
-                    .map(|component| component.id());
+                    .element_analysis()
+                    .resolve_dotted(name.as_bstr());
                 for child in node.children() {
                     self.walk(builder, &child, context, guards, conditional);
                 }
@@ -475,14 +483,14 @@ impl Clocking {
         &mut self,
         builder: &mut Builder,
         node: &AstNode<'_>,
-        context: Option<ComponentId>,
+        context: Option<ElementId>,
         guards: &[(Domain, Location)],
         conditional: bool,
     ) {
         let Some(target) = self.driver_target(node, context) else {
             return;
         };
-        let target_name = target.path();
+        let target_name = self.element_analysis().path_string(target);
 
         // Clocks are defined, not assigned: a Clock-typed target
         // admits only drivers whose driving expression is a plain
@@ -502,23 +510,30 @@ impl Clocking {
         // the target's class by construction of the merge, and a
         // driver that binds an instance clock port is checked
         // definitionally).
-        if target.typ().as_ref() == Some(&Type::Clock) {
+        // A driver target that names a submodule instance or a socket
+        // element is not a component and is not driven here.
+        let Some(target_element) = self.element_analysis().component(target) else { return; };
+        if target_element.typ() == Some(&Type::Clock) {
             let is_plain_clock_reference = node.driver().is_some_and(|rhs| {
                 if !matches!(rhs.payload(), AstNodePayload::ExprReference) {
                     return false;
                 }
                 let Some(path) = rhs.path() else { return false };
-                let context_path = context.as_ref().and_then(|context| {
-                    self.component_analysis().component(*context)
-                }).map(|component| component.path());
+                let context_path = context.and_then(|context| {
+                    self.element_analysis().path_of(context)
+                }).map(|p| self.element_analysis().display_path(p));
                 let name = resolve_it_path_to_owned(
                     node.parsing().string(path),
                     context_path.as_ref().map(|path| path.as_bstr()),
                 );
-                self.component_analysis()
-                    .resolve(name.as_bstr())
-                    .is_some_and(|component| {
-                        component.typ().as_ref() == Some(&Type::Clock)
+                self.element_analysis()
+                    .resolve_dotted(name.as_bstr())
+                    .is_some_and(|id| {
+                        // A clock path can also name a socket or
+                        // submodule element, which is not a clock.
+                        self.element_analysis()
+                            .component(id)
+                            .is_some_and(|element| element.typ() == Some(&Type::Clock))
                     })
             });
             if !is_plain_clock_reference {
@@ -530,7 +545,7 @@ impl Clocking {
                 ));
                 return;
             }
-            if let Some(target_domain) = self.component_domain(&target) {
+            if let Some(target_domain) = self.component_domain(target) {
                 if !guards.is_empty() || conditional {
                     self.diagnostics.push(Diagnostic::new(
                         node.region(),
@@ -540,7 +555,7 @@ impl Clocking {
                     ));
                 }
                 for (domain, guard) in guards {
-                    if !self.guard_checks.insert((*guard, target.id())) {
+                    if !self.guard_checks.insert((*guard, target)) {
                         continue;
                     }
                     if !domain.upcasts_to(&target_domain) {
@@ -561,7 +576,7 @@ impl Clocking {
         // A submodule-owned target takes its bound parent domain; an
         // undetermined domain (missing clause) was already diagnosed —
         // do not cascade.
-        let Some(target_domain) = self.component_domain(&target) else {
+        let Some(target_domain) = self.component_domain(target) else {
             return;
         };
 
@@ -596,7 +611,7 @@ impl Clocking {
         // is reported once per component it wrongly gates, not once
         // per driver beneath it.
         for (domain, guard) in guards {
-            if !self.guard_checks.insert((*guard, target.id())) {
+            if !self.guard_checks.insert((*guard, target)) {
                 continue;
             }
             if !domain.upcasts_to(&target_domain) {
@@ -620,24 +635,24 @@ impl Clocking {
     fn driver_target(
         &self,
         node: &AstNode<'_>,
-        context: Option<ComponentId>,
-    ) -> Option<Component> {
+        context: Option<ElementId>,
+    ) -> Option<ElementId> {
         let target_node = node.driver_target_node()?;
-        if let Some(component) = self
-            .component_analysis()
+        if let Some(id) = self
+            .element_analysis()
             .component_at(target_node.location())
         {
-            return Some(component.clone());
+            return Some(id);
         }
         let path = node.target()?;
         let context_path = context
-            .and_then(|context| self.component_analysis().component(context))
-            .map(|component| component.path());
+            .and_then(|context| self.element_analysis().path_of(context))
+            .map(|p| self.element_analysis().display_path(p));
         let name = resolve_it_path_to_owned(
             node.parsing().string(path),
             context_path.as_ref().map(|path| path.as_bstr()),
         );
-        self.component_analysis().resolve(name.as_bstr())
+        self.element_analysis().resolve_dotted(name.as_bstr())
     }
 
     /// Checks one `:=:` / `#=#` connection: both operands join to one
@@ -653,13 +668,13 @@ impl Clocking {
             return;
         };
         let lhs_domain = self
-            .component_analysis()
+            .element_analysis()
             .component_at(lhs.location())
-            .and_then(|component| self.component_domain(component));
+            .and_then(|id| self.component_domain(id));
         let rhs_domain = self
-            .component_analysis()
+            .element_analysis()
             .component_at(rhs.location())
-            .and_then(|component| self.component_domain(component));
+            .and_then(|id| self.component_domain(id));
         if let (Some(Domain::Sync(lhs_clock)), Some(Domain::Sync(rhs_clock))) =
             (lhs_domain, rhs_domain)
             && lhs_clock != rhs_clock
@@ -697,13 +712,13 @@ impl Clocking {
 
         // An owner map from each flexible parent-side component to its
         // instance, and one clock set per instance.
-        let mut owner: IndexMap<ComponentId, usize> = IndexMap::new();
+        let mut owner: IndexMap<ElementId, usize> = IndexMap::new();
         for (index, instance) in instances.iter().enumerate() {
             for &component in &instance.components {
                 owner.insert(component, index);
             }
         }
-        let mut instance_clocks: Vec<IndexSet<ComponentId>> =
+        let mut instance_clocks: Vec<IndexSet<BString>> =
             vec![IndexSet::new(); instances.len()];
 
         // The drivers, with the guards the walk would check them
@@ -724,9 +739,9 @@ impl Clocking {
             // The clock domains in play: the driven component's, the
             // driving expression's (and an indexed write's index's),
             // and the enclosing guards'.
-            let mut clocks: Vec<ComponentId> = vec![];
+            let mut clocks: Vec<BString> = vec![];
             if let Some(target) = self.driver_target(&scan.driver, scan.context)
-                && let Some(Domain::Sync(Clock::Class(clock))) = self.component_domain(&target)
+                && let Some(Domain::Sync(Clock::Class(clock))) = self.component_domain(target)
             {
                 clocks.push(clock);
             }
@@ -742,7 +757,7 @@ impl Clocking {
             }
             for (domain, _) in &scan.guards {
                 if let Domain::Sync(Clock::Class(clock)) = domain {
-                    clocks.push(*clock);
+                    clocks.push(clock.clone());
                 }
             }
             if clocks.is_empty() {
@@ -761,16 +776,16 @@ impl Clocking {
 
         let connections = collect_connections(node);
         for connection in &connections {
-            let mut clocks: Vec<ComponentId> = vec![];
+            let mut clocks: Vec<BString> = vec![];
             for side in connection
                 .connection_lhs()
                 .into_iter()
                 .chain(connection.connection_rhs())
             {
-                if let Some(component) = self
-                    .component_analysis()
+                if let Some(id) = self
+                    .element_analysis()
                     .component_at(side.location())
-                    && let Some(Domain::Sync(Clock::Class(clock))) = self.component_domain(&component)
+                    && let Some(Domain::Sync(Clock::Class(clock))) = self.component_domain(id)
                 {
                     clocks.push(clock);
                 }
@@ -808,7 +823,7 @@ impl Clocking {
         self.diagnostics.truncate(diagnostics_before);
 
         for (instance, clocks) in instances.iter().zip(&instance_clocks) {
-            let clocks: Vec<ComponentId> = clocks.iter().copied().collect();
+            let clocks: Vec<BString> = clocks.iter().cloned().collect();
             match clocks.as_slice() {
                 [] => {
                     for &component in &instance.components {
@@ -818,7 +833,7 @@ impl Clocking {
                 [clock] => {
                     for &component in &instance.components {
                         self.submodule_domains
-                            .insert(component, Domain::sync(*clock));
+                            .insert(component, Domain::sync(clock.clone()));
                     }
                 }
                 [left, right, ..] => {
@@ -826,8 +841,8 @@ impl Clocking {
                         instance.region,
                         diagnostics::FlexibleInstanceClockConflict {
                             instance: instance.name.clone(),
-                            left: self.render_domain(&Domain::sync(*left)),
-                            right: self.render_domain(&Domain::sync(*right)),
+                            left: self.render_domain(&Domain::sync(left.clone())),
+                            right: self.render_domain(&Domain::sync(right.clone())),
                         },
                     ));
                 }
@@ -841,12 +856,12 @@ impl Clocking {
         &self,
         parsing: &Parsing,
         regions: &[Region],
-        clocks: &[ComponentId],
-        owner: &IndexMap<ComponentId, usize>,
-        instance_clocks: &mut [IndexSet<ComponentId>],
+        clocks: &[BString],
+        owner: &IndexMap<ElementId, usize>,
+        instance_clocks: &mut [IndexSet<BString>],
     ) {
         for (location, (component_id, _kind)) in
-            self.component_analysis().references().iter()
+            self.element_analysis().references().iter()
         {
             let Some(&instance) = owner.get(component_id) else {
                 continue;
@@ -856,7 +871,7 @@ impl Clocking {
                 region.package() == reference_region.package()
                     && region.span().contains_span(reference_region.span())
             }) {
-                instance_clocks[instance].extend(clocks.iter().copied());
+                instance_clocks[instance].extend(clocks.iter().cloned());
             }
         }
     }
@@ -867,16 +882,15 @@ impl Clocking {
     fn collect_driver_checks<'p>(
         &mut self,
         node: &AstNode<'p>,
-        context: Option<ComponentId>,
+        context: Option<ElementId>,
         guards: Vec<(Domain, Region)>,
     ) -> Vec<DriverScan<'p>> {
         match node.payload() {
             AstNodePayload::Component(payload) => {
                 let name = node.parsing().string(payload.name.text);
                 let context = self
-                    .component_analysis()
-                    .resolve(name.as_bstr())
-                    .map(|component| component.id());
+                    .element_analysis()
+                    .resolve_dotted(name.as_bstr());
                 let mut out = vec![];
                 for child in node.children() {
                     for scan in self.collect_driver_checks(&child, context, guards.clone()) {
@@ -888,9 +902,8 @@ impl Clocking {
             AstNodePayload::Socket(payload) => {
                 let name = node.parsing().string(payload.name);
                 let context = self
-                    .component_analysis()
-                    .resolve(name.as_bstr())
-                    .map(|component| component.id());
+                    .element_analysis()
+                    .resolve_dotted(name.as_bstr());
                 let mut out = vec![];
                 for child in node.children() {
                     for scan in self.collect_driver_checks(&child, context, guards.clone()) {
@@ -972,7 +985,7 @@ impl Clocking {
 struct FlexibleInstance {
     name: BString,
     region: Region,
-    components: Vec<ComponentId>,
+    components: Vec<ElementId>,
 }
 
 /// One driver statement of the module with the guards the walk would
@@ -981,7 +994,7 @@ struct FlexibleInstance {
 /// region containment.
 struct DriverScan<'p> {
     driver: AstNode<'p>,
-    context: Option<ComponentId>,
+    context: Option<ElementId>,
     guards: Vec<(Domain, Region)>,
 }
 
@@ -1030,7 +1043,7 @@ fn has_async_components(moddef: &AstNode<'_>) -> bool {
 fn unclad_components(
     moddef: &AstNode<'_>,
     parsing: &Parsing,
-    component_analysis: &ComponentAnalysis,
+    element_analysis: &ElementAnalysis,
 ) -> Vec<(bstr::BString, Region)> {
     top_level_components(moddef)
         .into_iter()
@@ -1053,10 +1066,11 @@ fn unclad_components(
             // The declared domain is no guide here: unique-clock
             // inference has already filled every unset domain in a
             // unique-clock module.  The annotation itself is the test.
-            if component_analysis
-                .resolve(name.as_bstr())
-                .and_then(|component| component.typ())
-                .is_some_and(|typ| typ == Type::Clock)
+            if element_analysis
+                .resolve_dotted(name.as_bstr())
+                .and_then(|id| element_analysis.component(id))
+                .and_then(|element| element.typ())
+                .is_some_and(|typ| typ == &Type::Clock)
             {
                 return None;
             }

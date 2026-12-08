@@ -12,7 +12,7 @@ use indexmap::IndexSet;
 use indexmap::IndexMap;
 
 use crate::analysis::Location;
-use crate::analysis::component::{ComponentAnalysis, ComponentId};
+use crate::analysis::element::{ElementAnalysis, ElementId};
 use crate::analysis::symbols::SymbolId;
 use crate::common::{ComponentKind, DriverType, Flow};
 use crate::db::Builder;
@@ -22,11 +22,11 @@ use crate::syntax::payload::AstNodePayload;
 
 #[derive(Debug)]
 pub struct DriverAnalysis {
-    drivers: IndexMap<ComponentId, Vec<Driver>>,
+    drivers: IndexMap<ElementId, Vec<Driver>>,
     /// Location of the RHS expression of each `initial` statement, keyed by
     /// the targeted component. Initial statements are not drivers and never
     /// appear in `drivers`.
-    initials: IndexMap<ComponentId, Vec<Location>>,
+    initials: IndexMap<ElementId, Vec<Location>>,
     diagnostics: Vec<Diagnostic>,
 }
 
@@ -121,11 +121,11 @@ pub struct DriverMatch {
 }
 
 impl DriverAnalysis {
-    pub fn drivers(&self) -> &IndexMap<ComponentId, Vec<Driver>> {
+    pub fn drivers(&self) -> &IndexMap<ElementId, Vec<Driver>> {
         &self.drivers
     }
 
-    pub fn initials(&self) -> &IndexMap<ComponentId, Vec<Location>> {
+    pub fn initials(&self) -> &IndexMap<ElementId, Vec<Location>> {
         &self.initials
     }
 
@@ -134,18 +134,18 @@ impl DriverAnalysis {
     }
 
     #[allow(unused)]
-    pub fn dump(&self, component_analysis: &ComponentAnalysis) {
+    pub fn dump(&self, element_analysis: &ElementAnalysis) {
         let mut entries: Vec<_> = self.drivers.iter().collect();
         entries.sort_by_key(|(comp_id, _)| {
-            component_analysis
-                .component(**comp_id)
-                .map(|c| c.path())
+            element_analysis
+                .path_of(**comp_id)
+                .map(|p| element_analysis.display_path(p))
                 .unwrap_or_default()
         });
         for (comp_id, drivers) in entries {
-            let name = component_analysis
-                .component(*comp_id)
-                .map(|c| c.path().to_str_lossy().into_owned())
+            let name = element_analysis
+                .path_of(*comp_id)
+                .map(|p| element_analysis.display_path(p).to_str_lossy().into_owned())
                 .unwrap_or_else(|| format!("{comp_id:?}"));
 //            let drivertype = match c {
 //            };
@@ -197,18 +197,18 @@ pub(crate) fn build_driver_analysis(
     let location = symboltable.symbol(symbol_id).location();
     let parsing = builder.get_parsing(location.package());
     let item_ast = parsing.ast_node(location.ast_node_id());
-    let component_analysis = builder.get_component_analysis(symbol_id);
+    let element_analysis = builder.get_element_analysis(symbol_id);
 
     let mut initials = IndexMap::new();
     // The name of the platform bound by the module's `for` clause, when
     // platform ports were synthesized into this module.  Used to
     // explain `DriveUndeclaredPlatformPort` diagnostics.
-    let platform_name = component_analysis
+    let platform_name = element_analysis
         .platform()
         .map(|platform_id| {
             symboltable.symbol(platform_id).name().to_owned().into()
         });
-    let (mut drivers, diagnostics) = collect_block_drivers(item_ast.children(), &component_analysis, platform_name.as_ref(), None, &WriteCtx::Module, false, &mut initials);
+    let (mut drivers, diagnostics) = collect_block_drivers(item_ast.children(), &element_analysis, platform_name.as_ref(), None, &WriteCtx::Module, false, &mut initials);
 
     // Ports synthesized from platform `default <EXPR>` clauses have no
     // driver statement in the module's own AST: their driver is the
@@ -216,11 +216,12 @@ pub(crate) fn build_driver_analysis(
     // node lives in the platform's parsing; every consumer of a driver
     // already resolves expressions through the driver's `Location`, so
     // a cross-package location needs no special handling.
-    for (_path, component) in component_analysis.components() {
+    for id in element_analysis.components() {
+        let component = element_analysis.component(id).unwrap();
         if !component.synthetic() {
             continue;
         }
-        if component.kind() != Some(ComponentKind::Outgoing) {
+        if component.component_kind() != ComponentKind::Outgoing {
             continue;
         }
         let Some(expr_location) = component.default_expr() else { continue };
@@ -228,7 +229,7 @@ pub(crate) fn build_driver_analysis(
         // design provides no driver of its own for the synthesized port
         // (e.g. a driver written inside a `let` body).  When the design
         // does drive the port, the default is overridden, not merged.
-        let entry = drivers.entry(component.id()).or_default();
+        let entry = drivers.entry(id).or_default();
         if entry.is_empty() {
             entry.push(Driver::Expr(DriverType::Continuous, expr_location));
         }
@@ -261,7 +262,7 @@ enum WriteCtx {
     /// the body has no `on` region (the either/or rule) and the
     /// memory's clock slot is resolved.
     MemoryBodyTop {
-        mem: Option<ComponentId>,
+        mem: Option<ElementId>,
         /// Whether this body contains any `on <clock> { ... }` region.
         body_has_region: bool,
     },
@@ -269,7 +270,7 @@ enum WriteCtx {
     /// only writes to `mem` are legal, and the region's clock
     /// has already been checked to match the memory's slot.
     MemoryOnRegion {
-        mem: ComponentId,
+        mem: ElementId,
     },
 }
 
@@ -320,18 +321,18 @@ fn collect_not_it_in_expr(
 /// (Top-level conflicts are caught separately in `check_drivers.rs` by
 /// counting the drivers in `DriverAnalysis.drivers()`.)
 fn flag_duplicate_clause_drivers(
-    body_drivers: &IndexMap<ComponentId, Vec<Driver>>,
-    component_analysis: &ComponentAnalysis,
+    body_drivers: &IndexMap<ElementId, Vec<Driver>>,
+    element_analysis: &ElementAnalysis,
     stmt: &AstNode<'_>,
     diagnostics: &mut Vec<Diagnostic>,
 ) {
     for (comp_id, drivers) in body_drivers {
         if drivers.len() > 1 {
-            let Some(component) = component_analysis.component(*comp_id) else { continue };
-            if matches!(component.kind(), Some(ComponentKind::Bus) | Some(ComponentKind::Net)) {
+            let Some(component) = element_analysis.component(*comp_id) else { continue };
+            if component.component_kind().is_net() {
                 continue;
             }
-            let path = component.path();
+            let path = element_analysis.path_string(*comp_id);
             for driver in drivers {
                 let Some(location) = driver.location() else { continue };
                 let region = stmt.parsing.ast_node(location.ast_node_id()).region();
@@ -348,14 +349,14 @@ fn flag_duplicate_clause_drivers(
 
 fn collect_block_drivers(
     stmts: Vec<AstNode<'_>>,
-    component_analysis: &ComponentAnalysis,
+    element_analysis: &ElementAnalysis,
     platform_name: Option<&BString>,
     it_context: Option<&BStr>,
     write_ctx: &WriteCtx,
     in_conditional: bool,
-    initials: &mut IndexMap<ComponentId, Vec<Location>>,
-) -> (IndexMap<ComponentId, Vec<Driver>>, Vec<Diagnostic>) {
-    let mut result: IndexMap<ComponentId, Vec<Driver>> = IndexMap::new();
+    initials: &mut IndexMap<ElementId, Vec<Location>>,
+) -> (IndexMap<ElementId, Vec<Driver>>, Vec<Diagnostic>) {
+    let mut result: IndexMap<ElementId, Vec<Driver>> = IndexMap::new();
     let mut diagnostics: Vec<Diagnostic> = vec![];
 
     for stmt in stmts {
@@ -426,7 +427,7 @@ fn collect_block_drivers(
                         DiagnosticPayload::ItNotInItBlock,
                     ));
                 }
-                let Some(component) = component_analysis.resolve(target_str.as_bstr()) else {
+                let Some(target_id) = element_analysis.resolve_dotted(target_str.as_bstr()) else {
                     if !target_str.starts_with(b"it.") && target_str != b"it" {
                         diagnostics.push(Diagnostic::new(
                             stmt.region(),
@@ -445,6 +446,20 @@ fn collect_block_drivers(
                 // def.  The driver is not recorded, so the platform
                 // default remains in effect and no undriven-port
                 // diagnostics cascade from the error.
+                //
+                // A path that names a submodule instance or a socket
+                // element is not a component: report it as unresolved,
+                // as it would have been when no component carried that
+                // path.
+                let Some(component) = element_analysis.component(target_id) else {
+                    diagnostics.push(Diagnostic::new(
+                        stmt.region(),
+                        diagnostics::UnresolvedComponent {
+                            path: target_str,
+                        },
+                    ));
+                    continue;
+                };
                 if component.synthetic() {
                     diagnostics.push(Diagnostic::new(
                         stmt.region(),
@@ -459,7 +474,7 @@ fn collect_block_drivers(
                 // `initial` statements are not drivers.
                 if is_initial {
                     let expr = stmt.driver().unwrap().location();
-                    initials.entry(component.id()).or_default().push(expr);
+                    initials.entry(target_id).or_default().push(expr);
                     continue;
                 }
 
@@ -494,7 +509,7 @@ fn collect_block_drivers(
                 }
 
                 let expr = stmt.driver().unwrap().location();
-                result.entry(component.id()).or_default().push(Driver::Expr(driver_type, expr));
+                result.entry(target_id).or_default().push(Driver::Expr(driver_type, expr));
             }
             AstNodePayload::IndexedDriver(_) => {
                 // A write to one word of a memory:
@@ -537,7 +552,18 @@ fn collect_block_drivers(
                     continue;
                 }
 
-                let Some(component) = component_analysis.resolve(target_str.as_bstr()) else {
+                let Some(target_id) = element_analysis.resolve_dotted(target_str.as_bstr()) else {
+                    diagnostics.push(Diagnostic::new(
+                        stmt.region(),
+                        diagnostics::UnresolvedComponent {
+                            path: target_str,
+                        },
+                    ));
+                    continue;
+                };
+                // A path naming a submodule instance or socket element
+                // is not a component: report it as unresolved.
+                let Some(component) = element_analysis.component(target_id) else {
                     diagnostics.push(Diagnostic::new(
                         stmt.region(),
                         diagnostics::UnresolvedComponent {
@@ -548,7 +574,7 @@ fn collect_block_drivers(
                 };
 
                 // Indexed drivers write memories only.
-                if component.kind() != Some(ComponentKind::Memory) {
+                if component.component_kind() != ComponentKind::Memory {
                     diagnostics.push(Diagnostic::new(
                         stmt.region(),
                         diagnostics::IndexedDriverNotMemory {
@@ -565,7 +591,7 @@ fn collect_block_drivers(
                         body_has_region,
                         ..
                     } => {
-                        if *mem == Some(component.id()) {
+                        if *mem == Some(target_id) {
                             // A body uses either an `on` region or
                             // top-level writes, never both; and
                             // top-level writes need a resolved clock.
@@ -577,7 +603,7 @@ fn collect_block_drivers(
                             component.clock().is_some()
                         }
                     }
-                    WriteCtx::MemoryOnRegion { mem } => component.id() == *mem,
+                    WriteCtx::MemoryOnRegion { mem } => target_id == *mem,
                 };
                 if !legal {
                     let payload = if matches!(write_ctx, WriteCtx::MemoryOnRegion { .. }) {
@@ -615,7 +641,7 @@ fn collect_block_drivers(
                     None => WriteIndex::Const(stmt.const_driver_index().unwrap()),
                 };
                 let driver_type = stmt.driver_type().unwrap();
-                result.entry(component.id()).or_default().push(Driver::Write {
+                result.entry(target_id).or_default().push(Driver::Write {
                     driver_type,
                     stmt: stmt.location(),
                     index,
@@ -694,7 +720,8 @@ fn collect_block_drivers(
                 let lhs_prefix = format!("{}.", lhs_str.to_str_lossy());
                 let rhs_prefix = format!("{}.", rhs_str.to_str_lossy());
 
-                for (lhs_full_path, lhs_component) in component_analysis.components() {
+                for lhs_id in element_analysis.components() {
+                    let lhs_full_path = element_analysis.path_string(lhs_id);
                     let lhs_path_str = lhs_full_path.to_str_lossy();
                     if !lhs_path_str.starts_with(&lhs_prefix) {
                         continue;
@@ -703,9 +730,14 @@ fn collect_block_drivers(
                     let suffix = &lhs_path_str[lhs_prefix.len()..];
                     let rhs_full_path = BString::from(format!("{}{}", rhs_prefix, suffix).into_bytes());
 
-                    let Some(rhs_component) = component_analysis.resolve(rhs_full_path.as_bstr()) else {
+                    let Some(rhs_id) = element_analysis.resolve_dotted(rhs_full_path.as_bstr()) else {
                         continue;
                     };
+                    // lhs_id comes from `components()` so it is always a
+                    // component; rhs_full_path could still name a
+                    // socket/submodule element, which is not a component.
+                    let Some(lhs_component) = element_analysis.component(lhs_id) else { continue };
+                    let Some(rhs_component) = element_analysis.component(rhs_id) else { continue };
 
                     let location = stmt.location();
                     match (lhs_component.flow(), rhs_component.flow()) {
@@ -722,7 +754,7 @@ fn collect_block_drivers(
                                     },
                                 ));
                             } else {
-                                result.entry(rhs_component.id()).or_default()
+                                result.entry(rhs_id).or_default()
                                     .push(Driver::Bidirectional(location));
                             }
                         }
@@ -736,7 +768,7 @@ fn collect_block_drivers(
                                     },
                                 ));
                             } else {
-                                result.entry(lhs_component.id()).or_default()
+                                result.entry(lhs_id).or_default()
                                     .push(Driver::Bidirectional(location));
                             }
                         }
@@ -773,7 +805,7 @@ fn collect_block_drivers(
                         BString::from(name)
                     };
 
-                    let (block_drivers, mut block_diags) = collect_block_drivers(block.children(), component_analysis, platform_name, Some(name_with_context.as_bstr()), write_ctx, in_conditional, initials);
+                    let (block_drivers, mut block_diags) = collect_block_drivers(block.children(), element_analysis, platform_name, Some(name_with_context.as_bstr()), write_ctx, in_conditional, initials);
                     for (comp_id, mut drivers) in block_drivers {
                         result.entry(comp_id).or_default().append(&mut drivers);
                     }
@@ -803,7 +835,7 @@ fn collect_block_drivers(
                             BString::from(name)
                         };
 
-                        let (block_drivers, mut block_diags) = collect_block_drivers(block.children(), component_analysis, platform_name, Some(name_with_context.as_bstr()), write_ctx, in_conditional, initials);
+                        let (block_drivers, mut block_diags) = collect_block_drivers(block.children(), element_analysis, platform_name, Some(name_with_context.as_bstr()), write_ctx, in_conditional, initials);
                         for (comp_id, mut drivers) in block_drivers {
                             result.entry(comp_id).or_default().append(&mut drivers);
                         }
@@ -834,7 +866,7 @@ fn collect_block_drivers(
                             BString::from(name)
                         };
 
-                        let (block_drivers, mut block_diags) = collect_block_drivers(block.children(), component_analysis, platform_name, Some(name_with_context.as_bstr()), write_ctx, in_conditional, initials);
+                        let (block_drivers, mut block_diags) = collect_block_drivers(block.children(), element_analysis, platform_name, Some(name_with_context.as_bstr()), write_ctx, in_conditional, initials);
                         for (comp_id, mut drivers) in block_drivers {
                             result.entry(comp_id).or_default().append(&mut drivers);
                         }
@@ -864,7 +896,7 @@ fn collect_block_drivers(
                         };
 
                         let mem_id =
-                            component_analysis.resolve(name_with_context.as_bstr()).map(|c| c.id());
+                            element_analysis.resolve_dotted(name_with_context.as_bstr());
                         let body_has_region = child
                             .children()
                             .iter()
@@ -874,7 +906,7 @@ fn collect_block_drivers(
                             body_has_region,
                         };
 
-                        let (block_drivers, mut block_diags) = collect_block_drivers(child.children(), component_analysis, platform_name, Some(name_with_context.as_bstr()), &body_write_ctx, in_conditional, initials);
+                        let (block_drivers, mut block_diags) = collect_block_drivers(child.children(), element_analysis, platform_name, Some(name_with_context.as_bstr()), &body_write_ctx, in_conditional, initials);
                         for (comp_id, mut drivers) in block_drivers {
                             result.entry(comp_id).or_default().append(&mut drivers);
                         }
@@ -893,7 +925,10 @@ fn collect_block_drivers(
                 let block = &children[1];
 
                 let Some(ctx) = it_context else { continue };
-                let Some(mem_component) = component_analysis.resolve(ctx) else { continue };
+                let Some(mem_id) = element_analysis.resolve_dotted(ctx) else { continue };
+                // The `on` region's context names a memory (a
+                // component); anything else is not a write target.
+                let Some(mem_component) = element_analysis.component(mem_id) else { continue };
 
                 // The region's clock must name the memory's clock
                 // slot.  An unresolved slot (no clause, zero or ≥2
@@ -906,11 +941,11 @@ fn collect_block_drivers(
                         .path()
                         .map(|interned| stmt.parsing.string(interned).to_owned())
                         .and_then(|written| {
-                            component_analysis.clock_canonical_by_path(written.as_bstr())
+                            element_analysis.clock_canonical_by_path(written.as_bstr())
                         });
-                    let mem_clock_class = component_analysis
-                        .resolve(mem_clock.as_bstr())
-                        .and_then(|clock| component_analysis.clock_canonical(clock.id()));
+                    let mem_clock_class = element_analysis
+                        .resolve_dotted(mem_clock.as_bstr())
+                        .and_then(|clock_id| element_analysis.clock_canonical(clock_id));
                     if region_clock_class != mem_clock_class {
                         diagnostics.push(Diagnostic::new(
                             clock_node.region(),
@@ -923,9 +958,9 @@ fn collect_block_drivers(
                 }
 
                 let region_write_ctx = WriteCtx::MemoryOnRegion {
-                    mem: mem_component.id(),
+                    mem: mem_id,
                 };
-                let (block_drivers, mut block_diags) = collect_block_drivers(block.children(), component_analysis, platform_name, it_context, &region_write_ctx, true, initials);
+                let (block_drivers, mut block_diags) = collect_block_drivers(block.children(), element_analysis, platform_name, it_context, &region_write_ctx, true, initials);
                 for (comp_id, mut drivers) in block_drivers {
                     result.entry(comp_id).or_default().append(&mut drivers);
                 }
@@ -939,8 +974,8 @@ fn collect_block_drivers(
                 // apart because an `else` body may itself be an `If`/`Match`
                 // node, which `is_expr()` reports as an expression.
                 let children = stmt.children();
-                let mut clause_drivers: Vec<(Location, IndexMap<ComponentId, Vec<Driver>>)> = vec![];
-                let mut else_drivers: IndexMap<ComponentId, Vec<Driver>> = IndexMap::new();
+                let mut clause_drivers: Vec<(Location, IndexMap<ElementId, Vec<Driver>>)> = vec![];
+                let mut else_drivers: IndexMap<ElementId, Vec<Driver>> = IndexMap::new();
 
                 for (guard, body) in if_arm_children(&children) {
                     // Guards are expressions too: a reference to the
@@ -950,13 +985,13 @@ fn collect_block_drivers(
                         collect_not_it_in_expr(guard, ctx, &mut diagnostics);
                     }
                     let (body_drivers, mut body_diags) = if matches!(body.payload(), AstNodePayload::ArmBlock) {
-                        collect_block_drivers(body.children(), component_analysis, platform_name, it_context, write_ctx, true, initials)
+                        collect_block_drivers(body.children(), element_analysis, platform_name, it_context, write_ctx, true, initials)
                     } else {
                         // nested if/match or bare expr - recurse as single stmt
-                        collect_block_drivers(vec![body.clone()], component_analysis, platform_name, it_context, write_ctx, true, initials)
+                        collect_block_drivers(vec![body.clone()], element_analysis, platform_name, it_context, write_ctx, true, initials)
                     };
                     diagnostics.append(&mut body_diags);
-                    flag_duplicate_clause_drivers(&body_drivers, component_analysis, &stmt, &mut diagnostics);
+                    flag_duplicate_clause_drivers(&body_drivers, element_analysis, &stmt, &mut diagnostics);
                     match guard {
                         Some(guard) => clause_drivers.push((guard.location(), body_drivers)),
                         None => else_drivers = body_drivers,
@@ -964,7 +999,7 @@ fn collect_block_drivers(
                 }
 
                 // Gather all component IDs driven in any clause or the else block.
-                let mut all_components: IndexSet<ComponentId> = IndexSet::new();
+                let mut all_components: IndexSet<ElementId> = IndexSet::new();
                 for (_, cd) in &clause_drivers {
                     all_components.extend(cd.keys().copied());
                 }
@@ -1019,17 +1054,17 @@ fn collect_block_drivers(
                 // Recursively collect drivers from each arm's block.  `case_arm_drivers`
                 // holds the per-case (pat_loc, drivers) pairs; `else_arm_drivers` holds
                 // the drivers from a trailing `else => { ... }` arm, if any.
-                let mut case_arm_drivers: Vec<(Location, IndexMap<ComponentId, Vec<Driver>>)> = vec![];
-                let mut else_arm_drivers: Option<IndexMap<ComponentId, Vec<Driver>>> = None;
+                let mut case_arm_drivers: Vec<(Location, IndexMap<ElementId, Vec<Driver>>)> = vec![];
+                let mut else_arm_drivers: Option<IndexMap<ElementId, Vec<Driver>>> = None;
                 for (pat_opt, body) in match_arm_children(&children) {
                     let (body_drivers, mut body_diags) = if matches!(body.payload(), AstNodePayload::ArmBlock) {
-                        collect_block_drivers(body.children(), component_analysis, platform_name, it_context, write_ctx, true, initials)
+                        collect_block_drivers(body.children(), element_analysis, platform_name, it_context, write_ctx, true, initials)
                     } else {
                         // nested if/match or bare expr - recurse as single stmt
-                        collect_block_drivers(vec![body.clone()], component_analysis, platform_name, it_context, write_ctx, true, initials)
+                        collect_block_drivers(vec![body.clone()], element_analysis, platform_name, it_context, write_ctx, true, initials)
                     };
                     diagnostics.append(&mut body_diags);
-                    flag_duplicate_clause_drivers(&body_drivers, component_analysis, &stmt, &mut diagnostics);
+                    flag_duplicate_clause_drivers(&body_drivers, element_analysis, &stmt, &mut diagnostics);
                     match pat_opt {
                         Some(pat) => case_arm_drivers.push((pat.location(), body_drivers)),
                         None => { else_arm_drivers = Some(body_drivers); }
@@ -1037,7 +1072,7 @@ fn collect_block_drivers(
                 }
 
                 // Gather all component IDs driven in any arm (case or else).
-                let mut all_components: IndexSet<ComponentId> = IndexSet::new();
+                let mut all_components: IndexSet<ElementId> = IndexSet::new();
                 for (_, ad) in &case_arm_drivers {
                     all_components.extend(ad.keys().copied());
                 }
@@ -1092,10 +1127,10 @@ fn collect_block_drivers(
                     }
                 }
                 let (body_drivers, mut body_diags) = if matches!(body.payload(), AstNodePayload::ArmBlock) {
-                    collect_block_drivers(body.children(), component_analysis, platform_name, it_context, write_ctx, in_conditional, initials)
+                    collect_block_drivers(body.children(), element_analysis, platform_name, it_context, write_ctx, in_conditional, initials)
                 } else {
                     // `if`/`match` bodies recurse as a single statement.
-                    collect_block_drivers(vec![body], component_analysis, platform_name, it_context, write_ctx, in_conditional, initials)
+                    collect_block_drivers(vec![body], element_analysis, platform_name, it_context, write_ctx, in_conditional, initials)
                 };
                 diagnostics.append(&mut body_diags);
                 for (comp_id, mut drivers) in body_drivers {
