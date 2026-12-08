@@ -1051,6 +1051,16 @@ Pat: () = {
 
         parser.add_node(payload, span, num_children);
     },
+    <ll:@L> <name:Ident> ":" <typ:Type> <rr:@R> => {
+        // An ident pattern with a type ascription (`x : Baz`).  The
+        // ascribed type is the pattern's single child; the
+        // match-coverage pass checks it against the matched type.
+        let payload = AstNodePayload::PatIdent(payload::PatIdent { name: name.text });
+        let span = parser.record_span(ll, rr);
+        let num_children = 1;
+
+        parser.add_node(payload, span, num_children);
+    },
     <ll:@L> <name:Ident> <rr:@R> => {
         let payload = AstNodePayload::PatIdent(payload::PatIdent { name: name.text });
         let span = parser.record_span(ll, rr);

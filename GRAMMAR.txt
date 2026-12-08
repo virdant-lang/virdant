@@ -270,6 +270,7 @@ Pat :=
     | "@" Ident "(" PatList ")"
     | WordLit
     | BitLit
+    | Ident ":" Type
     | Ident
     | "?"
 

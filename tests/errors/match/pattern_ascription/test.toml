@@ -1,0 +1,4 @@
+kind = "check"
+expect = "error"
+description = "Type ascription patterns must ascribe the matched value's type."
+filecheck = "src/pattern_ascription.vir"

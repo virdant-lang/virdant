@@ -256,6 +256,28 @@ as shown with `@Pair(x, false)` above.
 Use `?` to discard a payload value you do not need:
 `with @Pair(?, false) => true`.
 
+#### Type ascription on variable sub-patterns
+
+A variable sub-pattern may ascribe its type with `: T`.  The
+ascription binds the variable exactly like a plain variable
+sub-pattern, and additionally asserts that the matched payload's
+type is `T` (a mismatch is a compile error):
+
+```virdant
+out := match u {
+    with @Nothing()            => false
+    with @Pair(x : Bit, w : Word[8]) => x
+    else                       => false
+}
+```
+
+Ascription is documentation and checking, not conversion: it cannot
+change the variable's type, only verify it.  A variable pattern at
+top level may also ascribe (`with whole : Opt => ...`), but note the
+match-coverage checker does not yet treat a top-level variable
+pattern as covering every value (same limitation as a bare
+variable pattern).
+
 ### Using `@Invalid()` and `@Valid(x)` with `Valid[T]`
 
 The built-in type `Valid[T]` is an optional value that wraps any type

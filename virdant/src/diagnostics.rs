@@ -366,6 +366,9 @@ pub enum DiagnosticPayload {
     /// sub-patterns for the variant's payload parameters: too few
     /// (e.g. `@Bar()` on a one-parameter variant) or too many.
     PatCtorArity(PatCtorArity),
+    /// A pattern variable's type ascription (`x : T`) does not match
+    /// the type of the value being matched.
+    PatternAscriptionMismatch(PatternAscriptionMismatch),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1086,6 +1089,15 @@ pub struct PatCtorArity {
     pub actual: usize,
 }
 
+/// A pattern variable's type ascription (`x : T`) does not match the
+/// type of the value being matched.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PatternAscriptionMismatch {
+    pub var: BString,
+    pub ascribed: Type,
+    pub actual: Type,
+}
+
 ////////////////////////////////////////////////////////////////////////////////////////////////////
 
 impl Diagnostic {
@@ -1645,6 +1657,12 @@ impl Diagnostic {
                     d.ctor, d.expected, d.actual,
                 ).into()
             }
+            DiagnosticPayload::PatternAscriptionMismatch(d) => {
+                format!(
+                    "Pattern variable {} is ascribed type {}, but the matched value has type {}",
+                    d.var, d.ascribed, d.actual,
+                ).into()
+            }
         }
     }
 
@@ -1788,6 +1806,7 @@ impl Diagnostic {
             DiagnosticPayload::UnknownKind(_) => "UnknownKind",
             DiagnosticPayload::CtorRequiresArgs(_) => "CtorRequiresArgs",
             DiagnosticPayload::PatCtorArity(_) => "PatCtorArity",
+            DiagnosticPayload::PatternAscriptionMismatch(_) => "PatternAscriptionMismatch",
         }
     }
 
@@ -1867,7 +1886,7 @@ from_diagnostic! {
     DriveUndeclaredPlatformPort, UseUndeclaredPlatformPort,
     PlatformPortTypeMismatch, PlatformWireRegPort, DefaultOutsidePlatformPort, UnknownAnnotation, NotYetImplemented, TypeArgCount,
     TypeArgKind, UnknownKind,
-    CtorRequiresArgs, PatCtorArity, ExtModGenerics, NotPub, ReferencedWhileNotPub, PlatformNotPub, UnusedNonPub, TypeNotPub, TopNotPub, TopGenerics, SocketConnectMismatch,
+    CtorRequiresArgs, PatCtorArity, PatternAscriptionMismatch, ExtModGenerics, NotPub, ReferencedWhileNotPub, PlatformNotPub, UnusedNonPub, TypeNotPub, TopNotPub, TopGenerics, SocketConnectMismatch,
     UnusedImport,
     DomainMismatch, MissingDomainClause, AsyncRegister, DriverDomainMismatch,
     FlexibleInstanceClockConflict,

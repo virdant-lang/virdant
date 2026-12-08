@@ -1,0 +1,2 @@
+kind = "sim"
+description = "Type ascription patterns (`x : T`) bind payload variables exactly like plain variable patterns."

@@ -1,0 +1,58 @@
+// Type ascription patterns: `x : T` must ascribe the type of the
+// value the pattern is matched against.  Expression-position and
+// statement-position matches are both checked.
+
+pub union type Opt {
+    Nothing()
+    Just(value : Word[8])
+}
+
+pub union type Pair {
+    One(first : Bit)
+    Two(first : Bit, second : Word[4])
+}
+
+pub mod ExprWrongPayloadType {
+    incoming sel : Opt
+
+    outgoing out : Word[8] dependson sel {
+        it := match sel {
+            // CHECK: Pattern variable v is ascribed type Word[4], but the matched value has type Word[8]
+            with @Just(v : Word[4]) => 0w8
+            with @Nothing() => 0w8
+        }
+    }
+}
+
+pub mod ExprWrongFieldType {
+    incoming sel : Pair
+
+    outgoing out : Word[4] dependson sel {
+        it := match sel {
+            // CHECK: Pattern variable b is ascribed type Word[1], but the matched value has type Bit
+            with @Two(b : Word[1], w) => w
+            with @One(?) => 0w4
+        }
+    }
+}
+
+pub mod StmtWrongType {
+    incoming clock : Clock
+    incoming sel : Opt
+
+    reg r : Word[8] {
+        initial it <= 0w8
+        match sel {
+            // CHECK: Pattern variable v is ascribed type Word[4], but the matched value has type Word[8]
+            with @Just(v : Word[4]) { it <= 0w8 }
+            with @Nothing() { it <= 0w8 }
+        }
+    }
+
+    unused r
+}
+
+// CHECK: FAILED with
+// CHECK: 3 ERROR
+// CHECK-NOT: WARNING
+// CHECK: Check failed

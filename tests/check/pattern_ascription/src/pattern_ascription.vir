@@ -1,0 +1,100 @@
+// Type ascription patterns: `x : T` inside a pattern binds the
+// variable `x` and asserts the matched value's type is `T`.
+
+pub union type Opt {
+    Nothing()
+    Just(value : Word[8])
+}
+
+pub union type Pair {
+    One(first : Bit)
+    Two(first : Bit, second : Word[4])
+}
+
+pub union type Outer {
+    Inner(inner : Opt)
+}
+
+pub union type Wrap[T : Type] {
+    Some(value : T)
+    None()
+}
+
+pub mod ExprMatch {
+    incoming sel : Opt
+
+    outgoing out : Word[8] dependson sel {
+        it := match sel {
+            with @Just(v : Word[8]) => v
+            with @Nothing() => 0w8
+        }
+    }
+}
+
+pub mod ExprMatchMixed {
+    incoming sel : Pair
+
+    outgoing out : Word[4] dependson sel {
+        it := match sel {
+            with @Two(true, w : Word[4]) => w
+            with @Two(false, w) => w
+            with @One(?) => 0w4
+        }
+    }
+}
+
+pub mod StmtMatch {
+    incoming clock : Clock
+    incoming sel : Pair
+
+    reg acc : Word[4] {
+        initial it <= 0w4
+        match sel {
+            with @Two(b : Bit, w : Word[4]) {
+                it <= w
+            }
+            with @One(?) {
+                it <= 0w4
+            }
+        }
+    }
+
+    unused acc
+}
+
+pub mod NestedMatch {
+    incoming sel : Outer
+
+    outgoing out : Word[8] dependson sel {
+        it := match sel {
+            with @Inner(@Just(v : Word[8])) => v
+            with @Inner(@Nothing()) => 0w8
+        }
+    }
+}
+
+pub mod GenericUse {
+    incoming sel : Wrap[Word[8]]
+
+    outgoing out : Word[8] dependson sel {
+        it := match sel {
+            with @Some(v : Word[8]) => v
+            with @None() => 0w8
+        }
+    }
+}
+
+pub mod UnusedAscribed {
+    incoming sel : Opt
+
+    outgoing out : Word[8] dependson sel {
+        it := match sel {
+            with @Just(v : Word[8]) => 0w8
+            with @Nothing() => 0w8
+        }
+    }
+}
+
+// CHECK-NOT: ERROR
+// CHECK-NOT: WARNING
+// CHECK: Check OK

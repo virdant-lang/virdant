@@ -395,7 +395,37 @@ fn check_pat_shape(
                 ));
             }
         }
-        // Ident and dontcare sub-patterns match any payload type.
+        AstNodePayload::PatIdent(pat_ident) => {
+            // An ident pattern matches any payload type; with a type
+            // ascription (`x : T`), the ascribed type must be the
+            // payload's type.
+            let Some(typ_node) = node.children().into_iter().next() else { return };
+            let Some(ascribed) = builder.get_type_index().type_at(typ_node.location()).cloned()
+            else {
+                // The ascribed type failed to resolve; the type index
+                // already diagnosed it at the type node.
+                return;
+            };
+            if ascribed != *typ {
+                let render = |t: &Type| {
+                    crate::types::render::render_type_in_package(
+                        builder.db(),
+                        node.region().package(),
+                        t,
+                    )
+                    .into()
+                };
+                diagnostics.push(Diagnostic::new(
+                    typ_node.region(),
+                    diagnostics::PatternAscriptionMismatch {
+                        var: node.parsing().string(pat_ident.name).to_owned(),
+                        ascribed: render(&ascribed),
+                        actual: render(typ),
+                    },
+                ));
+            }
+        }
+        // Dontcare sub-patterns match any payload type.
         _ => {}
     }
 }

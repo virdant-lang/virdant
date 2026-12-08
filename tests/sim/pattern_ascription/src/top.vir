@@ -1,0 +1,54 @@
+// Type ascription patterns bind payload variables exactly like plain
+// variable patterns; the ascription only asserts the payload's type.
+
+pub mod Top {
+    incoming clock : Clock
+    incoming reset : Bit
+    incoming sel : Word[4]
+
+    wire v : Valid[Word[4]] {
+        it := mux(sel == 0w4, @Invalid(), @Valid(sel))
+    }
+
+    //> Expression-position match with an ascribed payload variable.
+    outgoing comb_out : Word[4] dependson sel {
+        it := match v {
+            with @Valid(x : Word[4]) => x + 1w4
+            with @Invalid() => 0w4
+        }
+    }
+
+    //> Statement-position match with an ascribed payload variable.
+    reg seq_stmt : Word[4] {
+        initial it <= 0w4
+        if {
+            when reset {
+                it <= 0w4
+            }
+            else match v {
+                with @Valid(x : Word[4]) {
+                    it <= x
+                }
+                with @Invalid() {
+                    it <= 0w4
+                }
+            }
+        }
+    }
+
+    //> Expression-position match nested inside a driver `else`.
+    reg seq_expr : Word[4] {
+        initial it <= 0w4
+        if {
+            when reset {
+                it <= 0w4
+            }
+            else {
+                it <= match v {
+                    with @Valid(x : Word[4]) => x - 1w4
+                    with @Invalid() => 0w4
+                }
+            }
+        }
+    }
+}
