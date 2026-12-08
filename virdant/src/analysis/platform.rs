@@ -72,7 +72,7 @@ pub fn platform_ports_detailed(
             Some(typ_node) => typ_node,
             None => continue,
         };
-        let typ = builder.get_type_at(typ_node.location()).ok();
+        let typ = builder.get_type_at(typ_node.location());
         let default_expr = child.default_expr().map(|expr| expr.location());
         let on_path = child
             .on_clause()

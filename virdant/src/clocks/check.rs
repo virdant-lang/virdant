@@ -26,7 +26,7 @@ impl Clocking {
     /// per-expression domain rules live in the `infer` submodule.
     pub(crate) fn check(&mut self, builder: &mut Builder) {
         let parsing = builder.get_parsing(self.item.package());
-        let node = parsing.ast_node(builder.get_symbol_ast(self.item.id()));
+        let node = parsing.ast_node(builder.get_symbol_location(self.item.id()).ast_node_id());
 
         if let AstNodePayload::ModDef(mod_def) = node.payload()
             && !mod_def.is_ext

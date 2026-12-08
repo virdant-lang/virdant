@@ -12,7 +12,6 @@ use std::fmt::Write;
 use std::sync::Arc;
 use std::sync::Mutex;
 
-use bstr::BString;
 use indexmap::IndexSet;
 use indexmap::IndexMap;
 
@@ -25,7 +24,6 @@ use crate::analysis::element::ElementAnalysis;
 use crate::analysis::symbols::{SymbolId, SymbolTable};
 use crate::analysis::ports::Port;
 use crate::analysis::structs::StructField;
-use crate::syntax::parsing::InternedString;
 use crate::types::typedef::TypeDef;
 use crate::types::typedef::TypeIndex;
 use crate::types::signature::Signature;
@@ -33,7 +31,6 @@ use crate::types::{ExprRoot, Type, Typing, TypingContext};
 use crate::diagnostics::Diagnostic;
 use crate::package::{PackageId, PackageTable};
 use crate::common::source::{Region, Source};
-use crate::syntax::ast::AstNodeId;
 use crate::syntax::parsing::Parsing;
 
 pub use guts::*;
@@ -42,14 +39,12 @@ queries! {
     Packages() -> Arc<PackageTable>;
     Source(package: PackageId) -> Source;
     Parsing(package: PackageId) -> Arc<Parsing>;
-    String(string: InternedString) -> Arc<BString>; // TODO is this used anywhere?
     SyntaxErrors() -> Arc<Vec<Diagnostic>>; // TODO is this even useful?
     LocationRegion(location: Location) -> Region;
     PackageAnalysis(package: PackageId) -> Arc<PackageAnalysis>;
     ElementAnalysis(symbol_id: SymbolId) -> Arc<ElementAnalysis>;
     SymbolTable() -> Arc<SymbolTable>;
-    SymbolAst(symbol_id: SymbolId) -> AstNodeId; // TODO Should return Location. Also, is this used?
-                                                 // TODO Or should this just be Symbol(symbol_id: SymbolId) -> Arc<Symbol>
+    SymbolLocation(symbol_id: SymbolId) -> Location;
     DriverAnalysis(symbol_id: SymbolId) -> Arc<DriverAnalysis>;
     CheckDrivers(symbol_id: SymbolId) -> Arc<Vec<Diagnostic>>;
     CheckInitial(symbol_id: SymbolId) -> Arc<Vec<Diagnostic>>;
@@ -60,9 +55,8 @@ queries! {
     ClockCheck(symbol_id: SymbolId) -> Arc<crate::clocks::Clocking>;
     TypeDefs() -> Arc<Vec<TypeDef>>;
     TypeDef(symbol_id: SymbolId) -> Arc<TypeDef>;
-    TypeAt(location: Location) -> Result<Type, Vec<Diagnostic>>;
-    ExprRoots() -> Arc<Vec<ExprRoot>>; // TODO Make this run per item?
-    AllExprs() -> Arc<Vec<Location>>; // TODO remove if possible
+    TypeAt(location: Location) -> Option<Type>;
+    ExprRoots(symbol_id: SymbolId) -> Arc<Vec<ExprRoot>>;
     ExpectedType(exprroot: ExprRoot) -> Option<Type>;
     ExprRootFor(location: Location) -> ExprRoot;
     CtorSignature(ctor_symbol_id: SymbolId) -> Arc<Signature>;
@@ -70,7 +64,6 @@ queries! {
     Typing(exprroot: ExprRoot) -> Arc<Typing>;
     TypeCheck(symbol_id: SymbolId) -> Arc<Vec<Diagnostic>>;
     Typeof(location: Location) -> Result<Type, Vec<Diagnostic>>;
-    TypeofAll() -> IndexMap<Location, Option<Type>>;
     Check() -> Arc<Vec<Diagnostic>>;
     TypeIndex() -> Arc<TypeIndex>;
     Elaboration(top: SymbolId) -> Arc<Elaboration>;
@@ -93,13 +86,12 @@ impl Query {
         // when invoked with a Query, dispatch to the given function with the arguments:
         // $buildfn(&mut builder, arg1, ..., argN)
         dispatch_build!(_self, db;
-            crate::queries::parsing::build_string : String(string);
             crate::queries::build_parsing : Parsing(package);
             crate::queries::build_syntax_errors : SyntaxErrors();
             crate::queries::build_package_analysis : PackageAnalysis(analysis);
             crate::analysis::element::build_element_analysis : ElementAnalysis(symbol_id);
             crate::analysis::symbols::build_symboltable : SymbolTable();
-            crate::analysis::symbols::build_symbol_ast : SymbolAst(symbol_id);
+            crate::analysis::symbols::build_symbol_location : SymbolLocation(symbol_id);
             crate::analysis::drivers::build_driver_analysis : DriverAnalysis(symbol_id);
             crate::analysis::dependency::build_dependency_graph : DependencyGraph(symbol_id);
             crate::queries::dependson::build_dependson_analysis : DependsonAnalysis(symbol_id);
@@ -108,8 +100,7 @@ impl Query {
             crate::queries::check_initial : CheckInitial(symbol_id);
             crate::queries::build_match_coverage : MatchCoverage(symbol_id);
             crate::queries::clockcheck::clockcheck : ClockCheck(symbol_id);
-            crate::queries::find_exprroots : ExprRoots();
-            crate::queries::build_all_exprs : AllExprs();
+            crate::queries::find_exprroots : ExprRoots(symbol_id);
             crate::queries::build_expected_type : ExpectedType(location);
             crate::types::typing::build_type_at : TypeAt(location);
             crate::types::typedef::build_typedefs : TypeDefs();
@@ -119,7 +110,6 @@ impl Query {
             crate::types::typing::typecheck : TypeCheck(symbol_id);
             crate::queries::typecheck::build_exprroot_for : ExprRootFor(location);
             crate::queries::build_typeof : Typeof(location);
-            crate::queries::build_typeof_all : TypeofAll();
             crate::types::typedef::build_type_index : TypeIndex();
             crate::queries::build_location_region : LocationRegion(location);
             crate::queries::check : Check();
@@ -136,12 +126,11 @@ impl Query {
 db_getter!(get_packages : Packages() -> Arc<PackageTable>);
 db_getter!(get_source : Source(package : PackageId) -> Source);
 db_getter!(get_parsing : Parsing(package: PackageId) -> Arc<Parsing>);
-db_getter!(string : String(string: InternedString) -> Arc<BString>);
 db_getter!(get_syntax_errors : SyntaxErrors() -> Arc<Vec<Diagnostic>>);
 db_getter!(get_package_analysis : PackageAnalysis(package: PackageId) -> Arc<PackageAnalysis>);
 db_getter!(get_element_analysis : ElementAnalysis(moddef: SymbolId) -> Arc<ElementAnalysis>);
 db_getter!(get_symboltable : SymbolTable() -> Arc<SymbolTable>);
-db_getter!(get_symbol_ast : SymbolAst(symbol_id: SymbolId) -> AstNodeId);
+db_getter!(get_symbol_location : SymbolLocation(symbol_id: SymbolId) -> Location);
 db_getter!(get_driver_analysis : DriverAnalysis(symbol_id: SymbolId) -> Arc<DriverAnalysis>);
 db_getter!(get_dependency_graph : DependencyGraph(symbol_id: SymbolId) -> Arc<DependencyGraph>);
 db_getter!(get_dependson_analysis : DependsonAnalysis(symbol_id: SymbolId) -> Arc<crate::queries::dependson::DependsonAnalysis>);
@@ -153,15 +142,13 @@ db_getter!(get_clockcheck : ClockCheck(symbol_id: SymbolId) -> Arc<crate::clocks
 db_getter!(get_typing_context : TypingContext(item: SymbolId) -> TypingContext);
 db_getter!(get_typedefs : TypeDefs() -> Arc<Vec<TypeDef>>);
 db_getter!(get_typedef : TypeDef(symbol_id: SymbolId) -> Arc<TypeDef>);
-db_getter!(get_exprroots : ExprRoots() -> Arc<Vec<ExprRoot>>);
-db_getter!(get_type_at : TypeAt(location: Location) -> Result<Type, Vec<Diagnostic>>);
-db_getter!(get_all_exprs : AllExprs() -> Arc<Vec<Location>>);
+db_getter!(get_exprroots : ExprRoots(symbol_id: SymbolId) -> Arc<Vec<ExprRoot>>);
+db_getter!(get_type_at : TypeAt(location: Location) -> Option<Type>);
 db_getter!(get_expected_type : ExpectedType(exprroot: ExprRoot) -> Option<Type>);
 db_getter!(get_exprroot_for : ExprRootFor(location: Location) -> ExprRoot);
 db_getter!(get_typing : Typing(expr_root: ExprRoot) -> Arc<Typing>);
 db_getter!(typecheck : TypeCheck(symbol_id: SymbolId) -> Arc<Vec<Diagnostic>>);
 db_getter!(get_typeof : Typeof(location: Location) -> Result<Type, Vec<Diagnostic>>);
-db_getter!(get_typeof_all : TypeofAll() -> IndexMap<Location, Option<Type>>);
 db_getter!(get_type_index : TypeIndex() -> Arc<TypeIndex>);
 db_getter!(get_location_region : LocationRegion(location: Location) -> Region);
 db_getter!(check : Check() -> Arc<Vec<Diagnostic>>);

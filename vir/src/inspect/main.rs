@@ -13,11 +13,14 @@ use bstr::{BStr, BString, ByteSlice};
 use clap::{Arg, ArgAction, Command as ClapCommand, value_parser};
 use colored::Colorize;
 
+use virdant::analysis::Location;
 use virdant::common::source::{Region, Source};
 use virdant::common::PortDir;
 use virdant::db::Db;
 use virdant::diagnostics::DiagnosticLevel;
 use virdant::package::PackageTable;
+use virdant::syntax::ast::AstNode;
+use virdant::types::Type;
 use virdant::syntax::parsing::parse;
 use virdant::syntax::token::tokenize;
 use virdant::syntax::token::Token;
@@ -206,7 +209,7 @@ fn tokenize_file(path: &Path) {
 fn dump_types(location: &ProjectLocation) {
     let db = location.project_db();
     let _ = db.check();
-    for (location, typ) in db.get_typeof_all() {
+    for (location, typ) in typed_exprs(&db) {
         let package = location.package();
         let parsing = db.get_parsing(package);
         let node = parsing.ast_node(location.ast_node_id());
@@ -217,6 +220,37 @@ fn dump_types(location: &ProjectLocation) {
             spelling,
             region,
         );
+    }
+}
+
+/// Every expression node with a successfully inferred type, in source
+/// order (pre-order across packages).
+fn typed_exprs(db: &Db) -> Vec<(Location, Type)> {
+    let mut result = vec![];
+
+    let packages = db.get_packages();
+    for package in packages.ids() {
+        let parsing = db.get_parsing(package);
+        let mut exprs: Vec<AstNode<'_>> = vec![];
+        collect_exprs(&parsing.root(), &mut exprs);
+        for node in exprs {
+            let location = node.location();
+            if let Ok(typ) = db.get_typeof(location.clone()) {
+                result.push((location, typ));
+            }
+        }
+    }
+
+    result
+}
+
+fn collect_exprs<'p>(node: &AstNode<'p>, exprs: &mut Vec<AstNode<'p>>) {
+    if node.is_expr() {
+        exprs.push(node.clone());
+    }
+
+    for child in node.children() {
+        collect_exprs(&child, exprs);
     }
 }
 
@@ -249,15 +283,21 @@ fn dump_exprroots(location: &ProjectLocation) {
     let db = location.project_db();
     common::dump_diagnostics(&db);
 
-    let exprroots = db.get_exprroots();
-    for exprroot in exprroots.iter() {
-        let package = exprroot.location().package();
-        let parsing = db.get_parsing(package);
-        let location = exprroot.location();
-        let typ = db.get_expected_type(exprroot.clone());
-        let node = parsing.ast_node(location.ast_node_id());
-        let region = node.region();
-        println!("{location:?} : {typ:?} at @{}", region.display(&db));
+    let symboltable = db.get_symboltable();
+    for symbol in symboltable.symbols() {
+        // Expr roots hang off top-level items only.
+        if symbol.parent_id().is_some() {
+            continue;
+        }
+        for exprroot in db.get_exprroots(symbol.id()).iter() {
+            let package = exprroot.location().package();
+            let parsing = db.get_parsing(package);
+            let location = exprroot.location();
+            let typ = db.get_expected_type(exprroot.clone());
+            let node = parsing.ast_node(location.ast_node_id());
+            let region = node.region();
+            println!("{location:?} : {typ:?} at @{}", region.display(&db));
+        }
     }
 }
 
@@ -265,7 +305,7 @@ fn dump_typing(location: &ProjectLocation) {
     let db = location.project_db();
     common::dump_diagnostics(&db);
 
-    for (location, typ) in db.get_typeof_all() {
+    for (location, typ) in typed_exprs(&db) {
         let region = db.get_location_region(location.clone());
         let parsing = db.get_parsing(location.package());
         let text = parsing.text(region.span());

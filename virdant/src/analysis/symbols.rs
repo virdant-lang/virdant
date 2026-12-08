@@ -13,7 +13,7 @@ use crate::db::Builder;
 use crate::diagnostics;
 use crate::package::{PackageId, PackageTable};
 use crate::common::source::Region;
-use crate::syntax::ast::{AstNode, AstNodeId};
+use crate::syntax::ast::AstNode;
 use crate::syntax::parsing::Parsing;
 use crate::syntax::payload::AstNodePayload;
 use crate::{analysis::Location, diagnostics::Diagnostic};
@@ -572,8 +572,8 @@ fn node_to_symbol_kind(node: &AstNode<'_>) -> SymbolKind {
     }
 }
 
-pub(crate) fn build_symbol_ast(builder: &mut Builder, symbol_id: SymbolId) -> AstNodeId {
+pub(crate) fn build_symbol_location(builder: &mut Builder, symbol_id: SymbolId) -> Location {
     let symboltable = builder.get_symboltable();
     let symbol = symboltable.symbol(symbol_id);
-    symbol.location().ast_node_id()
+    symbol.location()
 }

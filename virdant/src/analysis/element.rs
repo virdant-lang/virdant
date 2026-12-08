@@ -816,10 +816,7 @@ fn build_flat_analysis(builder: &mut Builder, moddef: SymbolId) -> FlatAnalysis 
                 let id = ElementId(flat.components.len() as u32);
                 let path = parsing.string(component.name.text).to_owned();
                 let typ_node = stmt.typ().unwrap();
-                let typ = match builder.get_type_at(typ_node.location()) {
-                    Ok(typ) => Some(typ),
-                    Err(_) => None,
-                };
+                let typ = builder.get_type_at(typ_node.location());
 
                 let depth = if component.kind == ComponentKind::Memory {
                     check_memory_shape(&stmt, typ.as_ref(), &mut flat.diagnostics)
@@ -985,10 +982,9 @@ fn build_flat_analysis(builder: &mut Builder, moddef: SymbolId) -> FlatAnalysis 
                                 format!("{}.{}", instance_name.to_str_lossy(), port_name.to_str_lossy()).into_bytes()
                             );
                             let typ_node = submodule_stmt.typ().unwrap();
-                            let typ = match builder.get_type_at(typ_node.location()) {
-                                Ok(typ) => Some(substitute(&typ, &submodule_args)),
-                                Err(_) => None,
-                            };
+                            let typ = builder
+                                .get_type_at(typ_node.location())
+                                .map(|typ| substitute(&typ, &submodule_args));
                             let flow = match component.kind {
                                 ComponentKind::Incoming => Flow::Sink,
                                 ComponentKind::Outgoing => Flow::Source,
@@ -1072,10 +1068,9 @@ fn build_flat_analysis(builder: &mut Builder, moddef: SymbolId) -> FlatAnalysis 
                                     continue;
                                 };
                                 let typ_node = channel_stmt.typ().unwrap();
-                                let typ = match builder.get_type_at(typ_node.location()) {
-                                    Ok(typ) => Some(substitute(&typ, &mono_socket_args)),
-                                    Err(_) => None,
-                                };
+                                let typ = builder
+                                    .get_type_at(typ_node.location())
+                                    .map(|typ| substitute(&typ, &mono_socket_args));
                                 channel_decls.push((channel_stmt.clone(), channel, typ));
                             }
                             let socket_clock_count = channel_decls
@@ -1224,10 +1219,9 @@ fn build_flat_analysis(builder: &mut Builder, moddef: SymbolId) -> FlatAnalysis 
                         continue;
                     };
                     let typ_node = socket_stmt.typ().unwrap();
-                    let typ = match builder.get_type_at(typ_node.location()) {
-                        Ok(typ) => Some(substitute(&typ, &socket_args)),
-                        Err(_) => None,
-                    };
+                    let typ = builder
+                        .get_type_at(typ_node.location())
+                        .map(|typ| substitute(&typ, &socket_args));
                     channel_decls.push((socket_stmt.clone(), channel, typ));
                 }
                 let socket_clock_count = channel_decls

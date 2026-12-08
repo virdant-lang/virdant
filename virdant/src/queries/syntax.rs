@@ -1,28 +1,30 @@
-//! Syntax-derived queries: collecting every `ExprRoot`, gathering all
-//! parse diagnostics, enumerating every expression `Location`, and
-//! mapping a `Location` to its source `Region`.
+//! Syntax-derived queries: collecting an item's `ExprRoot`s, gathering all
+//! parse diagnostics, and mapping a `Location` to its source `Region`.
 
 use std::sync::Arc;
 
 use crate::analysis::location::Location;
+use crate::analysis::symbols::SymbolId;
 use crate::common::source::Region;
 use crate::types::ExprRoot;
 use crate::db::Builder;
 use crate::diagnostics::Diagnostic;
-use crate::syntax::ast::AstNode;
 
-pub(crate) fn find_exprroots(builder: &mut Builder) -> Arc<Vec<ExprRoot>> {
-    let mut exprroots = vec![];
-    let packages = builder.get_packages();
-    for package in packages.ids() {
-        let analysis = builder.get_package_analysis(package);
+pub(crate) fn find_exprroots(builder: &mut Builder, symbol_id: SymbolId) -> Arc<Vec<ExprRoot>> {
+    let symboltable = builder.get_symboltable();
+    let symbol = symboltable.symbol(symbol_id);
+    let package = symbol.location().package();
+    let parsing = builder.get_parsing(package);
+    let item_node = parsing.ast_node(symbol.location().ast_node_id());
 
-        for ast_node_id in analysis.expr_roots_node_ids() {
-            let location = Location::new(analysis.package(), ast_node_id);
-            exprroots.push(ExprRoot::new(location));
-        }
-    }
-    Arc::new(exprroots)
+    let mut ast_node_ids = vec![];
+    crate::analysis::package::PackageAnalysis::add_item_expr_roots(item_node, &mut ast_node_ids);
+    Arc::new(
+        ast_node_ids
+            .into_iter()
+            .map(|ast_node_id| ExprRoot::new(Location::new(package, ast_node_id)))
+            .collect(),
+    )
 }
 
 pub(crate) fn build_syntax_errors(builder: &mut Builder) -> Arc<Vec<Diagnostic>> {
@@ -34,28 +36,6 @@ pub(crate) fn build_syntax_errors(builder: &mut Builder) -> Arc<Vec<Diagnostic>>
     }
 
     Arc::new(diagnostics)
-}
-
-pub(crate) fn build_all_exprs(builder: &mut Builder) -> Arc<Vec<Location>> {
-    let mut exprs = vec![];
-
-    let packages = builder.get_packages();
-    for package in packages.ids() {
-        let parsing = builder.get_parsing(package);
-        collect_expr_locations(parsing.root(), &mut exprs);
-    }
-
-    Arc::new(exprs)
-}
-
-fn collect_expr_locations(node: AstNode<'_>, exprs: &mut Vec<Location>) {
-    if node.is_expr() {
-        exprs.push(node.location());
-    }
-
-    for child in node.children() {
-        collect_expr_locations(child, exprs);
-    }
 }
 
 pub(crate) fn build_location_region(builder: &mut Builder, location: Location) -> Region {

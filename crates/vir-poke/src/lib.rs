@@ -1039,17 +1039,17 @@ fn top_socket_channel(session: &Session, signal_id: SignalId) -> Option<(SocketR
         return None;
     }
     let socket_prefix = format!("top.{instance}");
-    let socketdef = session
+    let socketdef_id = session
         .sim
         .sockets()
         .into_iter()
         .find(|(_, prefix)| prefix.as_slice() == socket_prefix.as_bytes())
-        .map(|(socketdef, _)| socketdef)?;
+        .map(|(socketdef_id, _)| socketdef_id)?;
     let role = session.sim.socket_role(socket_prefix.as_bytes())?;
     let symboltable = session.db.get_symboltable();
-    let socketdef_symbol = symboltable.symbol(socketdef);
+    let socketdef_symbol = symboltable.symbol(socketdef_id);
     let parsing = session.db.get_parsing(socketdef_symbol.location().package());
-    let socketdef_ast = parsing.ast_node(session.db.get_symbol_ast(socketdef));
+    let socketdef_ast = parsing.ast_node(session.db.get_symbol_location(socketdef_id).ast_node_id());
     for stmt in socketdef_ast.children() {
         if let AstNodePayload::Channel(channel) = stmt.payload() {
             if parsing.string(channel.name.text).as_bytes() == chan.as_bytes() {

@@ -253,20 +253,16 @@ impl Typing {
     }
 }
 
-pub(crate) fn build_type_at(builder: &mut Builder, location: Location) -> Result<Type, Vec<Diagnostic>> {
+pub(crate) fn build_type_at(builder: &mut Builder, location: Location) -> Option<Type> {
     let type_index = builder.get_type_index();
-    if let Some(typ) = type_index.type_at(location) {
-        Ok(typ.clone())
-    } else {
-        Err(vec![]) // TODO do I actually need diagnostics here?
-    }
+    type_index.type_at(location).cloned()
 }
 
 pub(crate) fn typecheck(builder: &mut Builder, symbol_id: SymbolId) -> Arc<Vec<Diagnostic>> {
     let mut diagnostics = vec![];
     let symboltable = builder.get_symboltable();
 
-    let exprroots = builder.get_exprroots();
+    let exprroots = builder.get_exprroots(symbol_id);
     let item = symboltable.symbol(symbol_id);
 
     let mut use_locations: IndexMap<BString, IndexSet<Location>> = IndexMap::new();
@@ -284,7 +280,7 @@ pub(crate) fn typecheck(builder: &mut Builder, symbol_id: SymbolId) -> Arc<Vec<D
         None
     };
     if !node.contains_errors() {
-        diagnostics.extend(typecheck_item(builder, item, &exprroots, &mut use_locations));
+        diagnostics.extend(typecheck_item(builder, &exprroots, &mut use_locations));
         let mut already_unused: IndexSet<BString> = IndexSet::new();
         collect_unused(node.clone(), &mut use_locations, &mut already_unused, &mut unused_marks, &mut diagnostics);
         if let Some(element_analysis) = &element_analysis {
@@ -423,24 +419,21 @@ pub(crate) fn typecheck(builder: &mut Builder, symbol_id: SymbolId) -> Arc<Vec<D
 
 fn typecheck_item(
     builder: &mut Builder,
-    item: Symbol,
     exprroots: &[ExprRoot],
     use_locations: &mut IndexMap<BString, IndexSet<Location>>,
 ) -> Vec<Diagnostic> {
     let mut diagnostics = vec![];
     for exprroot in exprroots {
-        if exprroot.package() == item.package() && item_for(builder, exprroot.location()).id() == item.id() {
-            let typing = builder.get_typing(exprroot.clone());
-            diagnostics.extend(typing.diagnostics());
+        let typing = builder.get_typing(exprroot.clone());
+        diagnostics.extend(typing.diagnostics());
 
-            let typing_use_locations = typing.reference_use_locations();
-            for (path, locations) in typing_use_locations.iter() {
-                if !use_locations.contains_key(path.as_bstr()) {
-                    use_locations.insert(path.clone(), IndexSet::new());
-                }
-                let t = use_locations.get_mut(path.as_bstr()).unwrap();
-                t.extend(locations.clone());
+        let typing_use_locations = typing.reference_use_locations();
+        for (path, locations) in typing_use_locations.iter() {
+            if !use_locations.contains_key(path.as_bstr()) {
+                use_locations.insert(path.clone(), IndexSet::new());
             }
+            let t = use_locations.get_mut(path.as_bstr()).unwrap();
+            t.extend(locations.clone());
         }
     }
     diagnostics

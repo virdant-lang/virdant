@@ -1,6 +1,7 @@
 //! Builds `PackageAnalysis`, recording a package's imports, top-level
-//! item names, expression roots, and unresolved-import diagnostics,
-//! implicitly seeding the builtin import.
+//! item names, and unresolved-import diagnostics, implicitly seeding
+//! the builtin import. (Expression roots are collected per item by the
+//! `ExprRoots(symbol_id)` query, via `add_item_expr_roots`.)
 
 use bstr::BStr;
 use bstr::BString;
@@ -48,7 +49,6 @@ pub struct PackageAnalysis {
     package: PackageId,
     imports: IndexSet<PackageId>,
     items: IndexMap<BString, Vec<AstNodeId>>,
-    expr_roots: Vec<AstNodeId>,
     diagnostics: Vec<Diagnostic>,
 }
 
@@ -58,7 +58,6 @@ impl PackageAnalysis {
             package: parsing.package(),
             imports: vec![packages.builtin()].into_iter().collect(),
             items: IndexMap::new(),
-            expr_roots: vec![],
             diagnostics: vec![],
         };
 
@@ -126,10 +125,6 @@ impl PackageAnalysis {
         self.items.keys().collect()
     }
 
-    pub fn expr_roots_node_ids(&self) -> Vec<AstNodeId> {
-        self.expr_roots.clone()
-    }
-
     pub fn item_ast_node_id(&self, item_name: &BStr) -> AstNodeId {
         if let Some(items) = self.items.get(item_name) {
             let item_ast_id = &items[0];
@@ -157,20 +152,17 @@ impl PackageAnalysis {
                 }
                 let items = self.items.get_mut(&name).unwrap();
                 items.push(child_node.id());
-
-                // Skip adding exprroots for items which contain syntax errors
-                // This suppresses typechecking for the item.
-                let has_syntax_errors = child_node.contains_errors();
-                if !has_syntax_errors {
-                    self.add_item_expr_roots(parsing.clone(), child_node);
-                }
             }
         }
     }
 
 
 
-    fn add_item_expr_roots(&mut self, _parsing: Arc<Parsing>, node: AstNode<'_>) {
+    /// Collects the expression roots of one item into `expr_roots`, in
+    /// source order. `ModDef` and `EnumDef` items whose AST contains
+    /// syntax errors yield nothing, which suppresses typechecking for
+    /// them.
+    pub(crate) fn add_item_expr_roots(node: AstNode<'_>, expr_roots: &mut Vec<AstNodeId>) {
         if matches!(node.payload(), AstNodePayload::ModDef(_)) {
             if node.contains_errors() {
                 return;
@@ -188,24 +180,24 @@ impl PackageAnalysis {
                         // still type-checked and still counts as a use
                         // of the referenced signal.
                         if let Some(clock_expr) = child_node.on_clause() {
-                            self.expr_roots.push(clock_expr.id());
+                            expr_roots.push(clock_expr.id());
                         }
                         for child in child_node.children() {
                             if matches!(child.payload(), AstNodePayload::It) {
                                 let block = &child.children()[0];
-                                self.add_moddefstmt_block_expr_roots(block);
+                                Self::add_moddefstmt_block_expr_roots(block, expr_roots);
                             } else if matches!(child.payload(), AstNodePayload::ModDefStmtBlock)
                                 && matches!(_component.kind, ComponentKind::Memory)
                             {
                                 // A memory body: its statements' expressions
                                 // are expr roots like any block's.
-                                self.add_moddefstmt_block_expr_roots(&child);
+                                Self::add_moddefstmt_block_expr_roots(&child, expr_roots);
                             }
                         }
                     }
                     AstNodePayload::Driver(_) | AstNodePayload::InitialDriver => {
                         let node_id = child_node.driver().unwrap().id();
-                        self.expr_roots.push(node_id);
+                        expr_roots.push(node_id);
                     }
                     AstNodePayload::IndexedDriver(_) => {
                         // A memory write: the dynamic index and the
@@ -213,10 +205,10 @@ impl PackageAnalysis {
                         // index carries its value in the payload and
                         // is not an expression node.)
                         if let Some(index_node) = child_node.driver_index() {
-                            self.expr_roots.push(index_node.id());
+                            expr_roots.push(index_node.id());
                         }
                         let node_id = child_node.driver().unwrap().id();
-                        self.expr_roots.push(node_id);
+                        expr_roots.push(node_id);
                     }
                     AstNodePayload::Submodule(_module) => {
                         // The It-block is found by payload rather than by
@@ -229,14 +221,14 @@ impl PackageAnalysis {
                             .find(|c| matches!(c.payload(), AstNodePayload::It))
                         {
                             let block = &it_block.children()[0];
-                            self.add_moddefstmt_block_expr_roots(block);
+                            Self::add_moddefstmt_block_expr_roots(block, expr_roots);
                         }
                     }
                     AstNodePayload::Socket(_socket) => {
                         for child in child_node.children() {
                             if matches!(child.payload(), AstNodePayload::It) {
                                 let block = &child.children()[0];
-                                self.add_moddefstmt_block_expr_roots(block);
+                                Self::add_moddefstmt_block_expr_roots(block, expr_roots);
                             }
                         }
                     }
@@ -244,10 +236,10 @@ impl PackageAnalysis {
                     AstNodePayload::Ofness(_) => (),
 
                     AstNodePayload::If => {
-                        self.add_moddefstmtif_expr_roots(child_node);
+                        Self::add_moddefstmtif_expr_roots(child_node, expr_roots);
                     }
                     AstNodePayload::Match => {
-                        self.add_moddefstmtmatch_expr_roots(child_node);
+                        Self::add_moddefstmtmatch_expr_roots(child_node, expr_roots);
                     }
                     AstNodePayload::ModDefStmtUnused => (),
                     AstNodePayload::DependsonList => (),
@@ -264,19 +256,19 @@ impl PackageAnalysis {
                     AstNodePayload::Let => {
                         for binding in child_node.let_bindings() {
                             if let Some(rhs) = binding.let_binding_expr() {
-                                self.expr_roots.push(rhs.id());
+                                expr_roots.push(rhs.id());
                             }
                         }
                         if let Some(body) = child_node.let_body() {
                             match body.payload() {
                                 AstNodePayload::ArmBlock => {
-                                    self.add_moddefstmt_block_expr_roots(&body);
+                                    Self::add_moddefstmt_block_expr_roots(&body, expr_roots);
                                 }
                                 AstNodePayload::If => {
-                                    self.add_moddefstmtif_expr_roots(body);
+                                    Self::add_moddefstmtif_expr_roots(body, expr_roots);
                                 }
                                 AstNodePayload::Match => {
-                                    self.add_moddefstmtmatch_expr_roots(body);
+                                    Self::add_moddefstmtmatch_expr_roots(body, expr_roots);
                                 }
                                 _ => {
                                     // The `=>`-form body is a bare
@@ -284,7 +276,7 @@ impl PackageAnalysis {
                                     // its own (unconstrained — a statement
                                     // `let` discards its value).
                                     if body.is_expr() {
-                                        self.expr_roots.push(body.id());
+                                        expr_roots.push(body.id());
                                     }
                                 }
                             }
@@ -305,7 +297,7 @@ impl PackageAnalysis {
                 // the port type is reported separately (see
                 // `check_platform_default_types`).
                 if let Some(expr_node) = child_node.default_expr() {
-                    self.expr_roots.push(expr_node.id());
+                    expr_roots.push(expr_node.id());
                 }
             }
         } else if matches!(node.payload(), AstNodePayload::EnumDef(_)) {
@@ -324,7 +316,7 @@ impl PackageAnalysis {
                     if let Some(expr_node) =
                         child_node.children().into_iter().find(|c| c.is_expr())
                     {
-                        self.expr_roots.push(expr_node.id());
+                        expr_roots.push(expr_node.id());
                     }
                 }
             }
@@ -333,7 +325,7 @@ impl PackageAnalysis {
         }
     }
 
-    fn add_moddefstmtif_expr_roots(&mut self, if_node: AstNode<'_>) {
+    fn add_moddefstmtif_expr_roots(if_node: AstNode<'_>, expr_roots: &mut Vec<AstNodeId>) {
         // Only the guard expressions are expr roots (each must be a
         // Bit).  Arm bodies may be blocks (recurse into their
         // statements) or nested if/match (recurse); bare `=>`-arm
@@ -342,17 +334,17 @@ impl PackageAnalysis {
         let children = if_node.children();
         for (guard, body) in if_arm_children(&children) {
             if let Some(guard) = guard {
-                self.expr_roots.push(guard.id());
+                expr_roots.push(guard.id());
             }
             match body.payload() {
                 AstNodePayload::ArmBlock => {
-                    self.add_moddefstmt_block_expr_roots(body);
+                    Self::add_moddefstmt_block_expr_roots(body, expr_roots);
                 }
                 AstNodePayload::If => {
-                    self.add_moddefstmtif_expr_roots(body.clone());
+                    Self::add_moddefstmtif_expr_roots(body.clone(), expr_roots);
                 }
                 AstNodePayload::Match => {
-                    self.add_moddefstmtmatch_expr_roots(body.clone());
+                    Self::add_moddefstmtmatch_expr_roots(body.clone(), expr_roots);
                 }
                 AstNodePayload::Let => {
                     // A `let` as an arm body: its bindings' RHSs are
@@ -360,23 +352,23 @@ impl PackageAnalysis {
                     // any other statement block.
                     for binding in body.let_bindings() {
                         if let Some(rhs) = binding.let_binding_expr() {
-                            self.expr_roots.push(rhs.id());
+                            expr_roots.push(rhs.id());
                         }
                     }
                     if let Some(let_body) = body.let_body() {
                         match let_body.payload() {
                             AstNodePayload::ArmBlock => {
-                                self.add_moddefstmt_block_expr_roots(&let_body);
+                                Self::add_moddefstmt_block_expr_roots(&let_body, expr_roots);
                             }
                             AstNodePayload::If => {
-                                self.add_moddefstmtif_expr_roots(let_body);
+                                Self::add_moddefstmtif_expr_roots(let_body, expr_roots);
                             }
                             AstNodePayload::Match => {
-                                self.add_moddefstmtmatch_expr_roots(let_body);
+                                Self::add_moddefstmtmatch_expr_roots(let_body, expr_roots);
                             }
                             _ => {
                                 if let_body.is_expr() {
-                                    self.expr_roots.push(let_body.id());
+                                    expr_roots.push(let_body.id());
                                 }
                             }
                         }
@@ -387,24 +379,24 @@ impl PackageAnalysis {
         }
     }
 
-    fn add_moddefstmtmatch_expr_roots(&mut self, match_node: AstNode<'_>) {
+    fn add_moddefstmtmatch_expr_roots(match_node: AstNode<'_>, expr_roots: &mut Vec<AstNodeId>) {
         // Children: [subject, arm_0, arm_1, ...] where each `with` arm contributes
         // (pattern, body) and each `else` arm contributes (body) only.
         // Body can be a block, an if, or a match.
         let children = match_node.children();
         // The subject expression is an expr root.
-        self.expr_roots.push(children[0].id());
+        expr_roots.push(children[0].id());
         // Recurse into each arm's body (case or else).
         for (_pat_opt, body) in match_arm_children(&children) {
             match body.payload() {
                 AstNodePayload::ArmBlock => {
-                    self.add_moddefstmt_block_expr_roots(body);
+                    Self::add_moddefstmt_block_expr_roots(body, expr_roots);
                 }
                 AstNodePayload::If => {
-                    self.add_moddefstmtif_expr_roots(body.clone());
+                    Self::add_moddefstmtif_expr_roots(body.clone(), expr_roots);
                 }
                 AstNodePayload::Match => {
-                    self.add_moddefstmtmatch_expr_roots(body.clone());
+                    Self::add_moddefstmtmatch_expr_roots(body.clone(), expr_roots);
                 }
                 AstNodePayload::Let => {
                     // A `let` as an arm body: its bindings' RHSs are
@@ -412,23 +404,23 @@ impl PackageAnalysis {
                     // any other statement block.
                     for binding in body.let_bindings() {
                         if let Some(rhs) = binding.let_binding_expr() {
-                            self.expr_roots.push(rhs.id());
+                            expr_roots.push(rhs.id());
                         }
                     }
                     if let Some(let_body) = body.let_body() {
                         match let_body.payload() {
                             AstNodePayload::ArmBlock => {
-                                self.add_moddefstmt_block_expr_roots(&let_body);
+                                Self::add_moddefstmt_block_expr_roots(&let_body, expr_roots);
                             }
                             AstNodePayload::If => {
-                                self.add_moddefstmtif_expr_roots(let_body);
+                                Self::add_moddefstmtif_expr_roots(let_body, expr_roots);
                             }
                             AstNodePayload::Match => {
-                                self.add_moddefstmtmatch_expr_roots(let_body);
+                                Self::add_moddefstmtmatch_expr_roots(let_body, expr_roots);
                             }
                             _ => {
                                 if let_body.is_expr() {
-                                    self.expr_roots.push(let_body.id());
+                                    expr_roots.push(let_body.id());
                                 }
                             }
                         }
@@ -439,62 +431,62 @@ impl PackageAnalysis {
         }
     }
 
-    fn add_moddefstmt_block_expr_roots(&mut self, block_node: &AstNode<'_>) {
+    fn add_moddefstmt_block_expr_roots(block_node: &AstNode<'_>, expr_roots: &mut Vec<AstNodeId>) {
         for stmt in block_node.children() {
             match stmt.payload() {
                 AstNodePayload::Driver(_) | AstNodePayload::InitialDriver => {
                     let driver_expr = stmt.driver().unwrap();
-                    self.expr_roots.push(driver_expr.id());
+                    expr_roots.push(driver_expr.id());
                     // Trace into When/Match nodes inside the driver expression
-                    self.add_expr_if_match_roots(driver_expr);
+                    Self::add_expr_if_match_roots(driver_expr, expr_roots);
                 }
                 AstNodePayload::IndexedDriver(_) => {
                     // A memory write: the dynamic index and the written
                     // value are expr roots.  A constant index carries
                     // its value in the payload, so it has no expr root.
                     if let Some(index_node) = stmt.driver_index() {
-                        self.expr_roots.push(index_node.id());
+                        expr_roots.push(index_node.id());
                     }
                     let driver_expr = stmt.driver().unwrap();
-                    self.expr_roots.push(driver_expr.id());
-                    self.add_expr_if_match_roots(driver_expr);
+                    expr_roots.push(driver_expr.id());
+                    Self::add_expr_if_match_roots(driver_expr, expr_roots);
                 }
                 AstNodePayload::OnRegion => {
                     // An `on <CLOCK> { ... }` region of a memory body:
                     // the clock expression and the region's statements'
                     // expressions are expr roots.
                     let children = stmt.children();
-                    self.expr_roots.push(children[0].id());
-                    self.add_moddefstmt_block_expr_roots(&children[1]);
+                    expr_roots.push(children[0].id());
+                    Self::add_moddefstmt_block_expr_roots(&children[1], expr_roots);
                 }
                 AstNodePayload::If => {
-                    self.add_moddefstmtif_expr_roots(stmt);
+                    Self::add_moddefstmtif_expr_roots(stmt, expr_roots);
                 }
                 AstNodePayload::Match => {
-                    self.add_moddefstmtmatch_expr_roots(stmt);
+                    Self::add_moddefstmtmatch_expr_roots(stmt, expr_roots);
                 }
                 AstNodePayload::Let => {
                     // A `let` nested inside a driver block or if/match
                     // arm: same treatment as at moddef level.
                     for binding in stmt.let_bindings() {
                         if let Some(rhs) = binding.let_binding_expr() {
-                            self.expr_roots.push(rhs.id());
+                            expr_roots.push(rhs.id());
                         }
                     }
                     if let Some(body) = stmt.let_body() {
                         match body.payload() {
                             AstNodePayload::ArmBlock => {
-                                self.add_moddefstmt_block_expr_roots(&body);
+                                Self::add_moddefstmt_block_expr_roots(&body, expr_roots);
                             }
                             AstNodePayload::If => {
-                                self.add_moddefstmtif_expr_roots(body);
+                                Self::add_moddefstmtif_expr_roots(body, expr_roots);
                             }
                             AstNodePayload::Match => {
-                                self.add_moddefstmtmatch_expr_roots(body);
+                                Self::add_moddefstmtmatch_expr_roots(body, expr_roots);
                             }
                             _ => {
                                 if body.is_expr() {
-                                    self.expr_roots.push(body.id());
+                                    expr_roots.push(body.id());
                                 }
                             }
                         }
@@ -505,7 +497,7 @@ impl PackageAnalysis {
         }
     }
 
-    fn add_expr_if_match_roots(&mut self, expr_node: AstNode<'_>) {
+    fn add_expr_if_match_roots(expr_node: AstNode<'_>, expr_roots: &mut Vec<AstNodeId>) {
         match expr_node.payload() {
             AstNodePayload::If => {
                 // When children: [guard_0?, body_0, guard_1?, body_1, ...].
@@ -519,11 +511,11 @@ impl PackageAnalysis {
                 let children = expr_node.children();
                 for (guard, body) in if_arm_children(&children) {
                     if let Some(guard) = guard {
-                        self.expr_roots.push(guard.id());
-                        self.add_expr_if_match_roots(guard.clone());
+                        expr_roots.push(guard.id());
+                        Self::add_expr_if_match_roots(guard.clone(), expr_roots);
                     }
                     if body.is_expr() {
-                        self.add_expr_if_match_roots(body.clone());
+                        Self::add_expr_if_match_roots(body.clone(), expr_roots);
                     }
                 }
             }
@@ -531,12 +523,12 @@ impl PackageAnalysis {
                 // Match children: [subject, arm_0, arm_1, ...]
                 let children = expr_node.children();
                 // The subject expression is an expr root
-                self.expr_roots.push(children[0].id());
-                self.add_expr_if_match_roots(children[0].clone());
+                expr_roots.push(children[0].id());
+                Self::add_expr_if_match_roots(children[0].clone(), expr_roots);
                 // Each arm is either (pattern, body) or (body) for else
                 for (_pat_opt, body) in match_arm_children(&children) {
                     if body.is_expr() {
-                        self.add_expr_if_match_roots(body.clone());
+                        Self::add_expr_if_match_roots(body.clone(), expr_roots);
                     }
                 }
             }
@@ -544,7 +536,7 @@ impl PackageAnalysis {
                 // Recurse into all children to find nested When/Match
                 for child in expr_node.children() {
                     if child.is_expr() {
-                        self.add_expr_if_match_roots(child);
+                        Self::add_expr_if_match_roots(child, expr_roots);
                     }
                 }
             }

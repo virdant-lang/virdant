@@ -583,7 +583,7 @@ fn elaborate_module(
                         channel_name.to_str_lossy()
                     )
                     .into();
-                    let Ok(typ) = builder.get_type_at(channel_stmt.typ().unwrap().location())
+                    let Some(typ) = builder.get_type_at(channel_stmt.typ().unwrap().location())
                         else { continue };
                     let typ = substitute(&typ, &socket_args);
                     let local_path: BString = format!("{}.{}",

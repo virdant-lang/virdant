@@ -307,7 +307,6 @@ fn moddef_region(builder: &mut Builder, moddef: SymbolId) -> crate::common::sour
     let symboltable = builder.get_symboltable();
     let location = symboltable.symbol(moddef).location();
     let parsing = builder.get_parsing(location.package());
-    let node_id = builder.get_symbol_ast(moddef);
-    let node = parsing.ast_node(node_id);
+    let node = parsing.ast_node(builder.get_symbol_location(moddef).ast_node_id());
     node.region()
 }

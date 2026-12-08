@@ -19,6 +19,6 @@ pub(crate) use check_initial::check_initial;
 pub(crate) use match_coverage::build_match_coverage;
 pub(crate) use crate::analysis::package::build_package_analysis;
 pub(crate) use parsing::build_parsing;
-pub(crate) use syntax::{build_all_exprs, build_location_region, build_syntax_errors, find_exprroots};
-pub(crate) use typecheck::{build_typeof, build_typeof_all};
+pub(crate) use syntax::{build_location_region, build_syntax_errors, find_exprroots};
+pub(crate) use typecheck::build_typeof;
 pub(crate) use typing::{build_expected_type, build_typing_context};

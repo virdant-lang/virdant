@@ -48,7 +48,7 @@ pub(crate) fn build_expected_type(builder: &mut Builder, exprroot: ExprRoot) -> 
             let typ_node = component_node
                 .typ()
                 .expect("default clause on a non-component statement");
-            builder.get_type_at(typ_node.location()).ok()
+            builder.get_type_at(typ_node.location())
         }
         // An `initial` statement's RHS is typed against its target, exactly like a driver.
         AstNodePayload::Driver(_) | AstNodePayload::InitialDriver => {
@@ -166,7 +166,7 @@ pub(crate) fn build_expected_type(builder: &mut Builder, exprroot: ExprRoot) -> 
             let bindings_children = parent_node.children();
             if bindings_children.len() == 2 {
                 let typ_node = &bindings_children[0];
-                return builder.get_type_at(typ_node.location()).ok();
+                return builder.get_type_at(typ_node.location());
             }
             let Some(binding_name) = parent_node.let_binding_name() else { return None };
             let name = parsing.string(binding_name).to_owned();
@@ -298,7 +298,7 @@ fn scope_expected_type(builder: &mut Builder, node: &AstNode<'_>) -> Option<Type
         // An ascription fixes the expected type of what it wraps.
         AstNodePayload::ExprAs => {
             let typ_node = parent.child(1);
-            builder.get_type_at(typ_node.location()).ok()
+            builder.get_type_at(typ_node.location())
         }
         // The scope feeds a driver, an initial statement, or a platform
         // `default` clause: its expected type is fixed there, which
@@ -354,7 +354,7 @@ fn expected_type_at_reference(builder: &mut Builder, reference: &AstNode<'_>) ->
             // `expr : Type`: the ascription's type is the expected
             // type of the expression it wraps.
             let typ_node = parent.child(1);
-            builder.get_type_at(typ_node.location()).ok()
+            builder.get_type_at(typ_node.location())
         }
         AstNodePayload::ExprParen => expected_type_at_reference(builder, &parent),
         _ => None,

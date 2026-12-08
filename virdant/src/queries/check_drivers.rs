@@ -40,9 +40,8 @@ pub(crate) fn check_drivers(builder: &mut Builder, symbol_id: SymbolId) -> Arc<V
     let symboltable = builder.get_symboltable();
 
     let symbol = symboltable.symbol(symbol_id);
-    let moddef_node_id = builder.get_symbol_ast(symbol.id());
     let parsing = builder.get_parsing(symbol.package());
-    let moddef_node = parsing.ast_node(moddef_node_id);
+    let moddef_node = parsing.ast_node(builder.get_symbol_location(symbol.id()).ast_node_id());
 
     if let AstNodePayload::ModDef(mod_def) = moddef_node.payload() {
         if mod_def.is_ext {

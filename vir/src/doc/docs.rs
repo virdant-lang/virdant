@@ -1087,7 +1087,7 @@ fn collect_type_slots(
         // escaped spelling when it does not resolve to a mono type.
         let type_html = |type_node: AstNode<'_>| -> String {
             match db.get_type_at(type_node.location()) {
-                Ok(typ) if typ.is_mono() => render_type_html(db, from_pkg, &typ, &[]),
+                Some(typ) if typ.is_mono() => render_type_html(db, from_pkg, &typ, &[]),
                 _ => escape_html(type_node.spelling().to_str_lossy().as_ref()),
             }
         };
@@ -1498,7 +1498,7 @@ fn render_socket_page_with_sidebar(
             Some(typ_node) => match db.get_type_at(typ_node.location()) {
                 // Generic channels (whose types mention the socketdef's
                 // own parameters) fall back to the written spelling.
-                Ok(typ) if typ.is_mono() => {
+                Some(typ) if typ.is_mono() => {
                     render_type_html(db, Some(package_name), &typ, &[])
                 }
                 _ => escape_html(typ_node.spelling().to_str_lossy().as_ref()),

@@ -1,10 +1,8 @@
 //! Type queries that, for a given `Location`, walk up the AST to the
 //! enclosing `ExprRoot` and look up the node's type in the cached
-//! `TypingContext`; also `build_typeof_all` typing every expression
-//! (skipping parse-error subtrees).
+//! `TypingContext`.
 
 use indexmap::IndexSet;
-use indexmap::IndexMap;
 
 use crate::analysis::location::Location;
 use crate::types::typing::item_for;
@@ -15,10 +13,10 @@ use crate::diagnostics::{self, Diagnostic};
 fn find_exprroot(builder: &mut Builder, location: Location) -> Option<ExprRoot> {
     let parsing = builder.get_parsing(location.package());
 
+    let item = item_for(builder, location.clone());
     let exprroot_ids: IndexSet<_> = builder
-        .get_exprroots()
+        .get_exprroots(item.id())
         .iter()
-        .filter(|exprroot| exprroot.location.package() == location.package())
         .map(|exprroot| exprroot.location().ast_node_id())
         .collect();
 
@@ -74,22 +72,4 @@ pub(crate) fn build_typeof(builder: &mut Builder, location: Location) -> Result<
             },
         )])
     }
-}
-
-pub(crate) fn build_typeof_all(builder: &mut Builder) -> IndexMap<Location, Option<Type>> {
-    let mut typeof_all = IndexMap::new();
-
-    let all_exprs = builder.get_all_exprs();
-    for location in all_exprs.iter() {
-        let item = item_for(builder, location.clone());
-        let parsing = builder.get_parsing(item.package());
-        let item_node = parsing.ast_node(item.location().ast_node_id());
-        if !item_node.contains_errors() {
-            if let Ok(typ) = builder.get_typeof(location.clone()) {
-                typeof_all.insert(location.clone(), Some(typ));
-            }
-        }
-    }
-
-    typeof_all
 }

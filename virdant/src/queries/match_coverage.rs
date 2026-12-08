@@ -21,9 +21,8 @@ pub(crate) fn build_match_coverage(
 
     let symboltable = builder.get_symboltable();
     let symbol = symboltable.symbol(symbol_id);
-    let item_node_id = builder.get_symbol_ast(symbol.id());
     let parsing = builder.get_parsing(symbol.package());
-    let item_node = parsing.ast_node(item_node_id);
+    let item_node = parsing.ast_node(builder.get_symbol_location(symbol.id()).ast_node_id());
 
     if item_node.contains_errors() {
         return Arc::new(diagnostics);

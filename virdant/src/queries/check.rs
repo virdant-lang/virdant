@@ -268,7 +268,7 @@ fn check_socketdef_domains(builder: &mut Builder, diagnostics: &mut Vec<Diagnost
             };
             let typ = child
                 .typ()
-                .and_then(|typ_node| builder.get_type_at(typ_node.location()).ok());
+                .and_then(|typ_node| builder.get_type_at(typ_node.location()));
             let on_path = child
                 .on_clause()
                 .and_then(|on| on.path())
@@ -363,7 +363,7 @@ fn check_socketdef_and_platform_on_clauses(
                 ),
                 _ => continue,
             };
-            let typ = typ.and_then(|typ_node| builder.get_type_at(typ_node.location()).ok());
+            let typ = typ.and_then(|typ_node| builder.get_type_at(typ_node.location()));
             let on = on_clause.and_then(|on| {
                 on.path()
                     .map(|interned| (parsing.string(interned).to_owned(), on.region()))
