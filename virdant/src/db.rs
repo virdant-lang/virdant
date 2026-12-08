@@ -24,6 +24,7 @@ use crate::analysis::elaboration::Elaboration;
 use crate::analysis::location::Location;
 use crate::analysis::package::PackageAnalysis;
 use crate::analysis::component::ComponentAnalysis;
+use crate::analysis::element::ElementAnalysis;
 use crate::analysis::symbols::{SymbolId, SymbolTable};
 use crate::analysis::ports::Port;
 use crate::analysis::structs::StructField;
@@ -49,6 +50,7 @@ queries! {
     LocationRegion(location: Location) -> Region;
     PackageAnalysis(package: PackageId) -> Arc<PackageAnalysis>;
     ComponentAnalysis(symbol_id: SymbolId) -> Arc<ComponentAnalysis>;
+    ElementAnalysis(symbol_id: SymbolId) -> Arc<ElementAnalysis>;
     SymbolTable() -> Arc<SymbolTable>;
     SymbolAst(symbol_id: SymbolId) -> AstNodeId; // TODO Should return Location. Also, is this used?
                                                  // TODO Or should this just be Symbol(symbol_id: SymbolId) -> Arc<Symbol>
@@ -101,6 +103,7 @@ impl Query {
             crate::queries::build_syntax_errors : SyntaxErrors();
             crate::queries::build_package_analysis : PackageAnalysis(analysis);
             crate::analysis::component::build_component_analysis : ComponentAnalysis(symbol_id);
+            crate::analysis::element::build_element_analysis : ElementAnalysis(symbol_id);
             crate::analysis::symbols::build_symboltable : SymbolTable();
             crate::analysis::symbols::build_symbol_ast : SymbolAst(symbol_id);
             crate::analysis::component::build_component : Component(component_id);
@@ -144,6 +147,7 @@ db_getter!(string : String(string: InternedString) -> Arc<BString>);
 db_getter!(get_syntax_errors : SyntaxErrors() -> Arc<Vec<Diagnostic>>);
 db_getter!(get_package_analysis : PackageAnalysis(package: PackageId) -> Arc<PackageAnalysis>);
 db_getter!(get_component_analysis : ComponentAnalysis(moddef: SymbolId) -> Arc<ComponentAnalysis>);
+db_getter!(get_element_analysis : ElementAnalysis(moddef: SymbolId) -> Arc<ElementAnalysis>);
 db_getter!(get_symboltable : SymbolTable() -> Arc<SymbolTable>);
 db_getter!(get_symbol_ast : SymbolAst(symbol_id: SymbolId) -> AstNodeId);
 db_getter!(get_component : Component(component_id: ComponentId) -> Arc<Component>);

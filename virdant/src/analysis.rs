@@ -4,6 +4,7 @@
 pub mod annotations;
 pub mod component;
 pub mod domain;
+pub mod element;
 pub mod location;
 pub mod package;
 pub mod symbols;

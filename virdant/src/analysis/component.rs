@@ -316,6 +316,12 @@ impl ComponentAnalysis {
         self.clock_sources.len()
     }
 
+    /// The canonical source of every sourced clock class, in
+    /// registration order.
+    pub fn clock_sources(&self) -> Vec<ComponentId> {
+        self.clock_sources.clone()
+    }
+
     /// The canonical source of the clock class `component_id` denotes,
     /// or `None` when the component is not Clock-typed or its class has
     /// no source.
