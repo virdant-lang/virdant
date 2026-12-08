@@ -23,8 +23,6 @@ use virdant::stdlib;
 use virdant::diagnostics::DiagnosticPayload;
 use virdant::analysis::platform::resolve_platform_for;
 use virdant::analysis::ports::Port;
-use virdant::analysis::symbols::{SymbolId, SymbolKind, SymbolTable};
-use virdant::types::Type;
 use virdant::common::{ComponentKind, DriverType, PortDir};
 use virdant::db::{Builder, Db};
 
@@ -38,7 +36,7 @@ use queries::type_to_source;
 
 use virdant::package::{PackageId, PackageTable};
 use virdant::common::source::{LineCol, Region, Source, SourceOffset, Span};
-use virdant::syntax::ast::{AstNode, AstNodeId, item_children, match_arm_children};
+use virdant::syntax::ast::{AstNode, AstNodeId, item_children};
 use virdant::syntax::payload::AstNodePayload;
 use virdant::syntax::parsing::Parsing;
 
@@ -604,13 +602,7 @@ fn missing_match_cases_action(
 ) -> Option<CodeAction> {
     let match_node = find_enclosing_match(parsing, node_id)?;
 
-    let children = match_node.children();
-    if children.is_empty() { return None; }
-    let subject = &children[0];
-    let subject_typ = db.get_typeof(subject.location()).ok()?;
-
-    let symboltable = db.get_symboltable();
-    let missing = missing_match_patterns(db, parsing, &match_node, &subject_typ, &symboltable);
+    let missing = missing_match_patterns(db, &match_node);
     if missing.is_empty() { return None; }
 
     let is_stmt = !match_node.is_expression_position();
@@ -689,127 +681,28 @@ fn find_enclosing_match<'p>(parsing: &'p Parsing, node_id: AstNodeId) -> Option<
     find_enclosing(parsing, node_id, |payload| matches!(payload, AstNodePayload::Match))
 }
 
-fn missing_match_patterns(
-    db: &Db,
-    parsing: &Parsing,
-    match_node: &AstNode<'_>,
-    subject_typ: &Type,
-    symboltable: &SymbolTable,
-) -> Vec<String> {
-    use indexmap::IndexSet;
+/// The patterns the "Add missing match cases" quickfix should insert:
+/// the structured `MissingMatchCases(location)` query, rendered through
+/// the compiler's own case renderer (so suggestions always match what
+/// the compiler reports), with wide words filtered out: a word wider
+/// than 10 bits is not exhaustible in practice, so suggesting every
+/// value would flood the editor.  (The compiler still reports a few
+/// sample values for such subjects in its diagnostic.)
+fn missing_match_patterns(db: &Db, match_node: &AstNode<'_>) -> Vec<String> {
     use bstr::ByteSlice;
+    use virdant::types::match_coverage::{MissingCase, render_missing_case};
 
-    let children = match_node.children();
-    let arms = match_arm_children(&children);
-
-    let mut covered_syms: IndexSet<SymbolId> = IndexSet::new();
-    let mut covered_words: IndexSet<u64> = IndexSet::new();
-    let mut covered_bits: IndexSet<bool> = IndexSet::new();
-    let mut has_else = false;
-
-    for (pat_opt, _body) in &arms {
-        let Some(pat) = pat_opt else { has_else = true; continue; };
-        match pat.payload() {
-            AstNodePayload::PatCtor(pat_ctor) => {
-                let Type::Usual(td, _) = subject_typ else { continue };
-                let name = parsing.string(pat_ctor.name);
-                if let Some(sym) = symboltable.slot(*td, name) {
-                    covered_syms.insert(sym.id());
-                }
-            }
-            AstNodePayload::PatEnumerant(pat_enum) => {
-                let Type::Usual(td, _) = subject_typ else { continue };
-                let name = parsing.string(pat_enum.name);
-                if let Some(sym) = symboltable.slot(*td, name) {
-                    covered_syms.insert(sym.id());
-                }
-            }
-            AstNodePayload::PatWordLit(pat_word) => {
-                let literal = parsing.string(pat_word.literal).to_str_lossy();
-                covered_words.insert(parse_word_literal_value(&literal));
-            }
-            AstNodePayload::PatBitLit(pat_bit) => {
-                covered_bits.insert(pat_bit.literal);
-            }
-            _ => continue,
-        }
-    }
-
-    if has_else {
-        return vec![];
-    }
-
-    match subject_typ {
-        Type::Bit | Type::Reset => {
-            let mut out = vec![];
-            for v in [false, true] {
-                if !covered_bits.contains(&v) {
-                    out.push(if v { "true".to_string() } else { "false".to_string() });
-                }
-            }
-            out
-        }
-        Type::Word(width) => {
-            if *width > 10 { return vec![]; }
-            let total: u64 = 1u64 << width;
-            (0..total)
-                .filter(|v| !covered_words.contains(v))
-                .map(|v| v.to_string())
-                .collect()
-        }
-        Type::Usual(td, _args) => {
-            let sym = symboltable.symbol(*td);
-            match sym.kind() {
-                SymbolKind::EnumDef => {
-                    // A nullary enumerant may be matched either as
-                    // `#Name` or `@Name()`.  In an enum which also
-                    // carries payload enumerants (like builtin
-                    // `Valid[T]`), the ctor form `@Name()` is the
-                    // canonical spelling; in a plain enum, `#Name` is.
-                    let has_payload = symboltable
-                        .slots(*td)
-                        .iter()
-                        .any(|s| !db.get_ctor_signature(s.id()).parameters.is_empty());
-                    symboltable
-                        .slots(*td)
-                        .iter()
-                        .filter(|s| !covered_syms.contains(&s.id()))
-                        .map(|s| {
-                            let params = db
-                                .get_ctor_signature(s.id())
-                                .parameters
-                                .iter()
-                                .map(|(name, _)| name.to_str_lossy().into_owned())
-                                .collect::<Vec<_>>();
-                            if params.is_empty() {
-                                if has_payload {
-                                    format!("@{}()", s.name().to_str_lossy())
-                                } else {
-                                    format!("#{}", s.name().to_str_lossy())
-                                }
-                            } else {
-                                format!("@{}({})", s.name().to_str_lossy(), params.join(", "))
-                            }
-                        })
-                        .collect()
-                }
-                SymbolKind::UnionDef => symboltable
-                    .slots(*td)
-                    .iter()
-                    .filter(|s| !covered_syms.contains(&s.id()))
-                    .map(|s| {
-                        let sig = db.get_ctor_signature(s.id());
-                        let params: Vec<String> = sig.parameters.iter()
-                            .map(|(name, _)| name.to_str_lossy().into_owned())
-                            .collect();
-                        format!("@{}({})", s.name().to_str_lossy(), params.join(", "))
-                    })
-                    .collect(),
-                _ => vec![],
-            }
-        }
-        _ => vec![],
-    }
+    let cases = db.get_missing_match_cases(match_node.location());
+    cases
+        .iter()
+        .filter(|case| match case {
+            MissingCase::WordLit(_, width) if *width > 10 => false,
+            _ => true,
+        })
+        .map(|case| {
+            render_missing_case(db, case).to_str_lossy().into_owned()
+        })
+        .collect()
 }
 
 /// Builds the "Add missing platform ports" quickfix for the `mod`
@@ -1598,22 +1491,6 @@ fn replace_driver_operator_edit(
         },
         new_text: new_op.to_string(),
     })
-}
-
-fn parse_word_literal_value(literal: &str) -> u64 {
-    let trimmed = if let Some((value, _width)) = literal.split_once('w') {
-        value.to_string()
-    } else {
-        literal.to_string()
-    };
-    let trimmed = trimmed.replace('_', "");
-    if let Some(hex) = trimmed.strip_prefix("0x") {
-        u64::from_str_radix(hex, 16).unwrap_or(0)
-    } else if let Some(bin) = trimmed.strip_prefix("0b") {
-        u64::from_str_radix(bin, 2).unwrap_or(0)
-    } else {
-        trimmed.parse().unwrap_or(0)
-    }
 }
 
 fn workspace_root(uri: &Url) -> std::path::PathBuf {

@@ -12,7 +12,7 @@ use crate::analysis::symbols::{SymbolId, SymbolKind};
 use crate::common::DriverType;
 use crate::common::{Width, WordValue};
 use crate::common::source::Region;
-use crate::db::Builder;
+use crate::db::{Builder, Db};
 use crate::diagnostics::{self, Diagnostic, DiagnosticPayload};
 use crate::syntax::ast::{AstNode, match_arm_children};
 use crate::syntax::payload::AstNodePayload;
@@ -20,13 +20,40 @@ use crate::types::substitute::substitute;
 use crate::types::Type;
 use crate::util::min_word_width;
 
+/// One case not covered by any arm of a `match`, as structured data.
+/// Clients (the `vir ls` "Add missing match cases" quickfix, future
+/// explain modes) render from this instead of re-deriving coverage
+/// from the rendered diagnostic text.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MissingCase {
+    /// A union ctor or enum enumerant slot which no arm covers.
+    Slot(SymbolId),
+    /// A word-literal value which no arm covers, together with the
+    /// subject's width.  The width travels with the case so renderers
+    /// can cap enumeration for wide subjects (the `vir ls` quickfix
+    /// skips suggestions for words wider than 10 bits).
+    WordLit(u64, Width),
+    /// A bit-literal value which no arm covers.
+    BitLit(bool),
+}
+
+/// The structured result of checking one `match` node: the diagnostics
+/// to report, plus the missing cases as structured data.
+pub(crate) struct MatchCoverage {
+    pub diagnostics: Vec<Diagnostic>,
+    /// Cases no arm covers, in reporting order.  Empty when the match
+    /// has an `else` (which covers everything) or is exempt from
+    /// exhaustiveness checking.
+    pub missing: Vec<MissingCase>,
+}
+
 pub(crate) fn check_match_coverage(
     builder: &mut Builder,
     match_node: &AstNode<'_>,
     it_context: Option<&BStr>,
     subject_typ: &Type,
-    diagnostics: &mut Vec<Diagnostic>,
-) {
+) -> MatchCoverage {
+    let mut diagnostics: Vec<Diagnostic> = Vec::new();
     let children = match_node.children();
     let arms = match_arm_children(&children);
 
@@ -53,7 +80,7 @@ pub(crate) fn check_match_coverage(
     let has_else = first_else_idx.is_some();
     let category = subject_category(builder, subject_typ);
     if matches!(category, Category::Other) {
-        return;
+        return MatchCoverage { diagnostics, missing: Vec::new() };
     }
 
     // A match whose drivers all target `bus`/`net` components is exempt
@@ -73,7 +100,7 @@ pub(crate) fn check_match_coverage(
         }
     };
     if net_exempt {
-        return;
+        return MatchCoverage { diagnostics, missing: Vec::new() };
     }
 
     // Shape pass: validate every arm pattern against the subject type,
@@ -86,7 +113,7 @@ pub(crate) fn check_match_coverage(
     // patterns must match the subject's type.
     for (pat_opt, _body) in &arms {
         let Some(pat) = pat_opt else { continue };
-        check_pat_shape(builder, pat, subject_typ, diagnostics);
+        check_pat_shape(builder, pat, subject_typ, &mut diagnostics);
     }
 
     // Coverage pass: record what each arm covers to report overlapping
@@ -193,22 +220,23 @@ pub(crate) fn check_match_coverage(
             region,
             diagnostics::MatchOverlappingArm { overlap: witness },
         ));
-        return;
+        return MatchCoverage { diagnostics, missing: Vec::new() };
     }
 
-    let (missing, exhausted) = compute_missing(
+    let missing = compute_missing(
         &category,
         &covered_syms,
         &covered_words,
         &covered_bits,
     );
+    let exhausted = missing.is_empty();
 
     // Statement-level matches whose arm bodies contain only latched drivers
     // (<=) are exempt from exhaustiveness and redundant-else checks.
     let latched_exempt = !match_node.is_expression_position()
         && arms_only_latched_drivers(&arms);
     if latched_exempt {
-        return;
+        return MatchCoverage { diagnostics, missing: Vec::new() };
     }
 
     if has_else {
@@ -218,6 +246,8 @@ pub(crate) fn check_match_coverage(
                 DiagnosticPayload::MatchRedundantElse,
             ));
         }
+        // An `else` covers everything, so nothing is missing.
+        MatchCoverage { diagnostics, missing: Vec::new() }
     } else if !missing.is_empty() {
         diagnostics.push(Diagnostic::new(
             match_node.region(),
@@ -228,9 +258,12 @@ pub(crate) fn check_match_coverage(
                     subject_typ,
                 )
                 .into(),
-                missing: format_missing(&missing),
+                missing: format_missing(builder.db(), &missing),
             },
         ));
+        MatchCoverage { diagnostics, missing }
+    } else {
+        MatchCoverage { diagnostics, missing }
     }
 }
 
@@ -591,7 +624,7 @@ enum Category {
     Enum { slots: Vec<(SymbolId, String, Vec<String>)> },
     Bit,
     WordExhaustible { width: Width },
-    WordTooWide,
+    WordTooWide { width: Width },
     Other,
 }
 
@@ -602,7 +635,7 @@ fn subject_category(builder: &mut Builder, subject_typ: &Type) -> Category {
             if *width <= 10 {
                 Category::WordExhaustible { width: *width }
             } else {
-                Category::WordTooWide
+                Category::WordTooWide { width: *width }
             }
         }
         Type::Usual(typedef_id, _args) => {
@@ -645,77 +678,128 @@ fn compute_missing(
     covered_syms: &IndexMap<SymbolId, (&AstNode<'_>, Region)>,
     covered_words: &IndexMap<WordValue, Region>,
     covered_bits: &IndexMap<bool, Region>,
-) -> (Vec<BString>, bool) {
+) -> Vec<MissingCase> {
     match category {
         Category::Union { slots } => {
-            let missing: Vec<BString> = slots.iter()
+            slots.iter()
                 .filter(|(id, _)| !covered_syms.contains_key(id))
-                .map(|(_, name)| format!("@{}", name).into())
-                .collect();
-            let exhausted = missing.is_empty();
-            (missing, exhausted)
+                .map(|(id, _)| MissingCase::Slot(*id))
+                .collect()
         }
         Category::Enum { slots } => {
-            // A nullary enumerant is matched and reported as `#Name`.
-            // Enums never carry payload enumerants; a slot with a
-            // non-empty parameter list can only appear in a program
-            // that already failed check_enum_payload_enumerants, and
-            // such slots are then reported in ctor form.
-            let missing: Vec<BString> = slots.iter()
+            slots.iter()
                 .filter(|(id, _, _)| !covered_syms.contains_key(id))
-                .map(|(_, name, params)| {
-                    if params.is_empty() {
-                        format!("#{name}").into()
-                    } else {
-                        format!("@{}({})", name, params.join(", ")).into()
-                    }
-                })
-                .collect();
-            let exhausted = missing.is_empty();
-            (missing, exhausted)
+                .map(|(id, _, _)| MissingCase::Slot(*id))
+                .collect()
         }
         Category::Bit => {
-            let mut missing: Vec<BString> = Vec::new();
+            let mut missing: Vec<MissingCase> = Vec::new();
             for value in [false, true] {
                 if !covered_bits.contains_key(&value) {
-                    missing.push(format!("{}", value).into());
+                    missing.push(MissingCase::BitLit(value));
                 }
             }
-            let exhausted = missing.is_empty();
-            (missing, exhausted)
+            missing
         }
         Category::WordExhaustible { width } => {
             let total: u64 = 1u64 << width;
-            let mut missing: Vec<BString> = Vec::new();
+            let mut missing: Vec<MissingCase> = Vec::new();
             for v in 0..total {
                 if !covered_words.contains_key(&v) {
-                    missing.push(format!("{}", v).into());
+                    missing.push(MissingCase::WordLit(v, *width));
                 }
             }
-            let exhausted = missing.is_empty();
-            (missing, exhausted)
+            missing
         }
-        Category::WordTooWide => {
-            let mut missing: Vec<BString> = Vec::new();
+        Category::WordTooWide { width } => {
+            // A wide word is not exhaustible in practice; report a few
+            // sample values in the diagnostic.  The width travels with
+            // each case so renderers can skip suggesting them.
+            let mut missing: Vec<MissingCase> = Vec::new();
             let mut v: u64 = 0;
             while missing.len() < 4 {
                 if !covered_words.contains_key(&v) {
-                    missing.push(format!("{}", v).into());
+                    missing.push(MissingCase::WordLit(v, *width));
                 }
                 v += 1;
             }
-            (missing, false)
+            missing
         }
-        Category::Other => (Vec::new(), true),
+        Category::Other => Vec::new(),
     }
 }
 
-fn format_missing(missing: &[BString]) -> BString {
+/// Renders a missing case as the pattern spelling a user would write
+/// in a `with` arm.  This is the single authority for case spelling:
+/// the compiler's "not covered" diagnostic and the `vir ls`
+/// "Add missing match cases" quickfix both render through it.
+pub fn render_missing_case(db: &Db, case: &MissingCase) -> BString {
+    match case {
+        MissingCase::Slot(slot_id) => {
+            let symboltable = db.get_symboltable();
+            let symbol = symboltable.symbol(*slot_id);
+            let name = symbol.name();
+            let signature = db.get_ctor_signature(*slot_id);
+            let parameters: Vec<&BStr> = signature
+                .parameters
+                .iter()
+                .map(|(param_name, _param_typ)| param_name.as_bstr())
+                .collect();
+            match symbol.kind() {
+                SymbolKind::Enumerant => {
+                    if parameters.is_empty() {
+                        // A nullary enumerant is matched as `#Name`,
+                        // except in an enum which also carries payload
+                        // enumerants (an already-rejected program):
+                        // there `#Name` cannot match, so the ctor form
+                        // `@Name()` is the canonical spelling.
+                        let has_payload = symbol
+                            .parent_id
+                            .map(|parent| {
+                                symboltable
+                                    .slots(parent)
+                                    .iter()
+                                    .any(|s| !db.get_ctor_signature(s.id()).parameters.is_empty())
+                            })
+                            .unwrap_or(false);
+                        if has_payload {
+                            BString::from(format!("@{}()", name))
+                        } else {
+                            BString::from(format!("#{}", name))
+                        }
+                    } else {
+                        render_ctor_pattern(name, &parameters)
+                    }
+                }
+                // Union ctors always match in ctor form, even when
+                // nullary.
+                _ => render_ctor_pattern(name, &parameters),
+            }
+        }
+        MissingCase::WordLit(value, _width) => BString::from(format!("{}", value)),
+        MissingCase::BitLit(value) => BString::from(format!("{}", value)),
+    }
+}
+
+fn render_ctor_pattern(name: &BStr, parameters: &[&BStr]) -> BString {
+    let mut out: Vec<u8> = Vec::new();
+    out.extend_from_slice(b"@");
+    out.extend_from_slice(name);
+    out.extend_from_slice(b"(");
+    for (i, parameter) in parameters.iter().enumerate() {
+        if i > 0 { out.extend_from_slice(b", "); }
+        out.extend_from_slice(parameter);
+    }
+    out.extend_from_slice(b")");
+    BString::from(out)
+}
+
+fn format_missing(db: &Db, missing: &[MissingCase]) -> BString {
     let mut out: Vec<u8> = Vec::new();
     let cap = std::cmp::min(missing.len(), 3);
-    for (i, w) in missing.iter().take(cap).enumerate() {
+    for (i, case) in missing.iter().take(cap).enumerate() {
         if i > 0 { out.extend_from_slice(b", "); }
-        out.extend_from_slice(w);
+        out.extend_from_slice(&render_missing_case(db, case));
     }
     if missing.len() > 3 {
         out.extend_from_slice(b", ...");

@@ -17,7 +17,7 @@ pub mod typing;
 pub(crate) use check::check;
 pub(crate) use check_drivers::check_drivers;
 pub(crate) use check_initial::check_initial;
-pub(crate) use match_coverage::build_match_coverage;
+pub(crate) use match_coverage::{build_match_coverage, build_missing_match_cases};
 pub(crate) use crate::analysis::package::build_package_analysis;
 pub(crate) use parsing::build_parsing;
 pub(crate) use symbol_references::build_symbol_references;

@@ -461,6 +461,15 @@ impl<'p> AstNode<'p> {
         }
     }
 
+    /// The subject expression of a `match` (`c` in
+    /// `match c { with #Red => ... }`).
+    pub fn match_subject(&self) -> Option<AstNode<'_>> {
+        if !matches!(self.payload(), AstNodePayload::Match) {
+            return None;
+        }
+        self.children().into_iter().next()
+    }
+
     pub fn unused_path_node(&self) -> Option<AstNode<'_>> {
         match &self.payload {
             AstNodePayload::ModDefStmtUnused => Some(self.child(0)),
