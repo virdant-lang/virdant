@@ -11,6 +11,7 @@ use bstr::ByteSlice;
 
 use crate::analysis::drivers::{Driver, DriverIf, DriverMatch, WriteIndex};
 use crate::analysis::annotations::{memory_style_annotation, MemoryStyle};
+use crate::analysis::element::{resolve_it_path_to_owned, ElementAnalysis, ElementId};
 use crate::analysis::memory_image::{self, memory_image_annotation, MemoryImage, MemoryImageKind};
 use crate::analysis::location::Location;
 use crate::analysis::symbols::{Symbol, SymbolId, SymbolTable};
@@ -467,7 +468,6 @@ impl<'d> Converter<'d> {
         let moddef_symbol = symboltable
             .resolve_item_in_package(parsing.string(moddef.name), package)
             .unwrap();
-        let component_analysis = self.db.get_component_analysis(moddef_symbol.id());
         let element_analysis = self.db.get_element_analysis(moddef_symbol.id());
 
         let mut scheduler = ExprScheduler::new();
@@ -476,10 +476,9 @@ impl<'d> Converter<'d> {
         // clause, or — when this module declares exactly one Clock-typed
         // component — that component as the implicit `on`.
         let mut sequential_regs: IndexMap<String, ClockSource> = IndexMap::new();
-        let implicit_clock: Option<String> = component_analysis
+        let implicit_clock: Option<String> = element_analysis
             .implicit_clock()
-            .and_then(|id| component_analysis.component(id))
-            .map(|component| component.path().to_str_lossy().into_owned());
+            .map(|id| element_analysis.path_string(id).to_str_lossy().into_owned());
 
         // Gather ports using get_ports_of, substituting the mono
         // instantiation's type arguments when converting a generic def.
@@ -492,9 +491,10 @@ impl<'d> Converter<'d> {
             let port_name = valid_verilog_name(&name);
             // OutgoingReg is an output reg port in Verilog.
             // All other ports (Incoming, Outgoing, OutgoingWire) are wire ports.
-            let is_outgoing_reg = component_analysis.resolve(port.path.as_bstr())
-                .and_then(|c| c.kind())
-                .map_or(false, |k| k == ComponentKind::OutgoingReg);
+            let is_outgoing_reg = element_analysis
+                .resolve_dotted(port.path.as_bstr())
+                .and_then(|id| element_analysis.component(id))
+                .is_some_and(|element| element.component_kind() == ComponentKind::OutgoingReg);
             let port_kind = if is_outgoing_reg {
                 verilog::PortKind::Reg
             } else {
@@ -513,7 +513,7 @@ impl<'d> Converter<'d> {
             match stmt.payload() {
                 AstNodePayload::Component(component) => {
                     let name = parsing.string(component.name.text.clone()).to_str_lossy().into_owned();
-                    let typ = component_analysis.type_of(parsing.string(component.name.text)).unwrap();
+                    let typ = element_analysis.type_of_dotted(parsing.string(component.name.text)).unwrap();
                     let typ = self.mono_substitute(typ);
                     let width = type_width(&typ, self.db);
                     match component.kind {
@@ -846,7 +846,7 @@ impl<'d> Converter<'d> {
         collect_bidirectional_assigns(
             item_ast.children(),
             self.db,
-            &component_analysis,
+            &element_analysis,
             None,
             &mut elements,
         );
@@ -2676,7 +2676,7 @@ impl<'d> Converter<'d> {
 fn collect_bidirectional_assigns<'a>(
     stmts: Vec<AstNode<'a>>,
     db: &Db,
-    component_analysis: &crate::analysis::component::ComponentAnalysis,
+    element_analysis: &ElementAnalysis,
     it_context: Option<&bstr::BStr>,
     elements: &mut Vec<verilog::Element>,
 ) {
@@ -2689,58 +2689,44 @@ fn collect_bidirectional_assigns<'a>(
                 let rhs_node = stmt.child(1);
                 let Some(lhs_path) = lhs_node.path() else { continue };
                 let Some(rhs_path) = rhs_node.path() else { continue };
-                let mut lhs_str = parsing.string(lhs_path).to_owned();
-                let mut rhs_str = parsing.string(rhs_path).to_owned();
-
-                // Resolve `it.*` to the enclosing submodule instance name.
-                if let Some(ctx) = it_context {
-                    if lhs_str.starts_with(b"it.") {
-                        let suffix = lhs_str[3..].to_owned();
-                        lhs_str.clear();
-                        lhs_str.extend_from_slice(ctx);
-                        lhs_str.push(b'.');
-                        lhs_str.extend_from_slice(&suffix);
-                    } else if lhs_str == b"it" {
-                        lhs_str = ctx.to_owned();
-                    }
-                    if rhs_str.starts_with(b"it.") {
-                        let suffix = rhs_str[3..].to_owned();
-                        rhs_str.clear();
-                        rhs_str.extend_from_slice(ctx);
-                        rhs_str.push(b'.');
-                        rhs_str.extend_from_slice(&suffix);
-                    } else if rhs_str == b"it" {
-                        rhs_str = ctx.to_owned();
-                    }
-                }
+                let lhs_str = resolve_it_path_to_owned(
+                    parsing.string(lhs_path),
+                    it_context,
+                );
+                let rhs_str = resolve_it_path_to_owned(
+                    parsing.string(rhs_path),
+                    it_context,
+                );
 
                 let lhs_prefix = format!("{}.", lhs_str.to_str_lossy());
                 let rhs_prefix = format!("{}.", rhs_str.to_str_lossy());
 
-                if let (Some(lhs_component), Some(rhs_component)) = (
-                    component_analysis.resolve(lhs_str.as_bstr()),
-                    component_analysis.resolve(rhs_str.as_bstr()),
+                if let (Some(lhs_id), Some(rhs_id)) = (
+                    element_analysis.resolve_dotted(lhs_str.as_bstr()),
+                    element_analysis.resolve_dotted(rhs_str.as_bstr()),
                 ) {
-                    let is_net = |component: &crate::analysis::component::Component| {
-                        matches!(
-                            component.kind(),
-                            Some(ComponentKind::Bus) | Some(ComponentKind::Net)
-                        )
+                    let is_net = |id: ElementId| {
+                        element_analysis
+                            .component(id)
+                            .is_some_and(|element| element.component_kind().is_net())
                     };
-                    if is_net(&lhs_component) && is_net(&rhs_component) {
+                    if is_net(lhs_id) && is_net(rhs_id) {
+                        let width = element_analysis
+                            .component(lhs_id)
+                            .and_then(|element| element.typ())
+                            .map(|t| type_width(t, db))
+                            .unwrap_or(1);
                         elements.push(verilog::Element::Tran(verilog::Tran {
-                            a: valid_verilog_name(&lhs_component.path().to_str_lossy()),
-                            b: valid_verilog_name(&rhs_component.path().to_str_lossy()),
-                            width: lhs_component
-                                .typ()
-                                .map(|t| type_width(&t, db))
-                                .unwrap_or(1),
+                            a: valid_verilog_name(&element_analysis.path_string(lhs_id).to_str_lossy()),
+                            b: valid_verilog_name(&element_analysis.path_string(rhs_id).to_str_lossy()),
+                            width,
                         }));
                         continue;
                     }
                 }
 
-                for (lhs_full_path, lhs_component) in component_analysis.components() {
+                for lhs_id in element_analysis.components() {
+                    let lhs_full_path = element_analysis.path_string(lhs_id);
                     let lhs_path_str = lhs_full_path.to_str_lossy();
                     if !lhs_path_str.starts_with(&lhs_prefix) {
                         continue;
@@ -2748,10 +2734,12 @@ fn collect_bidirectional_assigns<'a>(
                     let suffix = &lhs_path_str[lhs_prefix.len()..];
                     let rhs_full_path_str = format!("{}{}", rhs_prefix, suffix);
                     let rhs_full_path = bstr::BString::from(rhs_full_path_str.as_bytes());
-                    let Some(rhs_component) = component_analysis.resolve(rhs_full_path.as_bstr())
+                    let Some(rhs_id) = element_analysis.resolve_dotted(rhs_full_path.as_bstr())
                     else {
                         continue;
                     };
+                    let Some(lhs_component) = element_analysis.component(lhs_id) else { continue };
+                    let Some(rhs_component) = element_analysis.component(rhs_id) else { continue };
                     let (target_path, source_path) =
                         match (lhs_component.flow(), rhs_component.flow()) {
                             (Flow::Source, Flow::Sink) => (
@@ -2799,7 +2787,7 @@ fn collect_bidirectional_assigns<'a>(
                     collect_bidirectional_assigns(
                         block.children(),
                         db,
-                        component_analysis,
+                        element_analysis,
                         Some(name_bstr.as_bstr()),
                         elements,
                     );

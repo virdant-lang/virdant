@@ -13,7 +13,7 @@ use indexmap::IndexSet;
 
 use crate::analysis::component::Component;
 use crate::analysis::component::ComponentAnalysis;
-use crate::analysis::element::{ElementAnalysis, ElementId};
+use crate::analysis::element::{resolve_it_path_to_owned, ElementAnalysis, ElementId};
 use crate::analysis::Location;
 use crate::analysis::symbols::SymbolId;
 use crate::common::{ComponentKind, DriverType};
@@ -169,10 +169,9 @@ fn collect_driver_edges(
         match stmt.payload() {
             AstNodePayload::Driver(driver) => {
                 let Some(target) = stmt.target() else { continue };
-                let mut target_str = stmt.parsing.string(target).to_owned();
-                resolve_it_path(&mut target_str, it_context);
+                let target_str = stmt.parsing.string(target).to_owned();
                 let Some(target) =
-                    element_analysis.resolve_dotted(target_str.as_bstr())
+                    element_analysis.resolve_it(target_str.as_bstr(), it_context)
                 else {
                     continue;
                 };
@@ -209,10 +208,8 @@ fn collect_driver_edges(
                 let rhs_node = stmt.child(1);
                 let Some(lhs_path) = lhs_node.path() else { continue };
                 let Some(rhs_path) = rhs_node.path() else { continue };
-                let mut lhs_str = parsing.string(lhs_path).to_owned();
-                let mut rhs_str = parsing.string(rhs_path).to_owned();
-                resolve_it_path(&mut lhs_str, it_context);
-                resolve_it_path(&mut rhs_str, it_context);
+                let lhs_str = resolve_it_path_to_owned(parsing.string(lhs_path), it_context);
+                let rhs_str = resolve_it_path_to_owned(parsing.string(rhs_path), it_context);
 
                 let lhs_prefix = format!("{}.", lhs_str.to_str_lossy());
                 let rhs_prefix = format!("{}.", rhs_str.to_str_lossy());
@@ -401,10 +398,9 @@ fn collect_driver_edges(
                 // and behaves as a write site too, so the edge kind is
                 // sequential regardless of spelling.
                 let Some(target) = stmt.target() else { continue };
-                let mut target_str = stmt.parsing.string(target).to_owned();
-                resolve_it_path(&mut target_str, it_context);
+                let target_str = stmt.parsing.string(target).to_owned();
                 let Some(target) =
-                    element_analysis.resolve_dotted(target_str.as_bstr())
+                    element_analysis.resolve_it(target_str.as_bstr(), it_context)
                 else {
                     continue;
                 };
@@ -575,8 +571,7 @@ fn collect_cond_refs_in_expr(
         let node = parsing.ast_node(node_id);
         if matches!(node.payload(), AstNodePayload::ExprReference) {
             if let Some(path) = node.path() {
-                let mut name = parsing.string(path).to_owned();
-                resolve_it_path(&mut name, it_context);
+                let name = resolve_it_path_to_owned(parsing.string(path), it_context);
                 // A `let`-bound name beta-reduces to its binding's
                 // references.  Checked first: the binding is the
                 // innermost declaration of the name.
@@ -627,8 +622,7 @@ fn collect_references_in_expr(
         let node = parsing.ast_node(node_id);
         if matches!(node.payload(), AstNodePayload::ExprReference) {
             if let Some(path) = node.path() {
-                let mut name = parsing.string(path).to_owned();
-                resolve_it_path(&mut name, it_context);
+                let name = resolve_it_path_to_owned(parsing.string(path), it_context);
                 // A `let`-bound name beta-reduces to its binding's
                 // references.  Checked first: the binding is the
                 // innermost declaration of the name (it also shadows
@@ -683,63 +677,6 @@ fn add_edge(
         .entry(source)
         .or_default()
         .push(DependencyEdge { dependee, kind, site });
-}
-
-/// Resolve `it` references in a path string using the enclosing statement
-/// context.
-pub(crate) fn resolve_it_path(
-    path: &mut BString,
-    it_context: Option<&BStr>,
-) {
-    if path.starts_with(b"it.") || path == b"it" {
-        if let Some(ctx) = it_context {
-            if path == b"it" {
-                *path = ctx.to_owned();
-            } else {
-                let suffix: BString = path[3..].to_owned().into();
-                path.clear();
-                path.extend_from_slice(ctx);
-                path.push(b'.');
-                path.extend_from_slice(&suffix);
-            }
-        }
-    }
-}
-
-/// Resolve `it` references in a borrowed path, returning an owned copy.
-pub(crate) fn resolve_it_path_to_owned(
-    path: &BStr,
-    it_context: Option<&BStr>,
-) -> BString {
-    let mut resolved = BString::from(path);
-    resolve_it_path(&mut resolved, it_context);
-    resolved
-}
-
-/// Find the nearest enclosing it-context (Submodule / Component /
-/// Socket) by walking up the AST from `node`.  This is the context
-/// against which bare `it` / `it.*` paths are resolved when no explicit
-/// it-context has been threaded down from the caller.
-pub(crate) fn find_it_context(node: &AstNode<'_>) -> Option<BString> {
-    let parsing = node.parsing();
-    let mut current_id = node.id();
-    while let Some(parent_id) = parsing.ast_node(current_id).parent {
-        let parent = parsing.ast_node(parent_id);
-        match parent.payload() {
-            AstNodePayload::Submodule(module) => {
-                return Some(parsing.string(module.name.text).to_owned());
-            }
-            AstNodePayload::Component(component) => {
-                return Some(parsing.string(component.name.text).to_owned());
-            }
-            AstNodePayload::Socket(socket) => {
-                return Some(parsing.string(socket.name).to_owned());
-            }
-            _ => {}
-        }
-        current_id = parent_id;
-    }
-    None
 }
 
 /// Resolve a Path node to a Component, handling `it` resolution.

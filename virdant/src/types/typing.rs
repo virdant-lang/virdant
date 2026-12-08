@@ -13,7 +13,7 @@ use indexmap::IndexSet;
 use indexmap::IndexMap;
 
 use crate::analysis::element::{ElementAnalysis, ElementId};
-use crate::analysis::dependency::{find_it_context, resolve_it_path};
+use crate::analysis::element::{find_it_context, resolve_it_path};
 use crate::analysis::symbols::{Symbol, SymbolId};
 use crate::common::WordValue;
 use crate::common::{BinOp, ComponentKind, Flow, UnOp as UnOp, Width};

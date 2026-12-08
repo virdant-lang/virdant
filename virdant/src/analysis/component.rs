@@ -10,7 +10,7 @@ use bstr::ByteSlice;
 use indexmap::{IndexMap, IndexSet};
 
 use crate::analysis::Location;
-use crate::analysis::dependency::{find_it_context, resolve_it_path};
+use crate::analysis::element::{find_it_context, resolve_it_path};
 use crate::analysis::symbols::{Symbol, SymbolId, SymbolKind};
 use crate::common::source::Region;
 use crate::db::Builder;
@@ -1581,14 +1581,6 @@ pub(crate) fn build_component_analysis(builder: &mut Builder, moddef: SymbolId) 
     }
 
     Arc::new(component_analysis)
-}
-
-pub(crate) fn build_component(
-    builder: &mut Builder,
-    component_id: ComponentId,
-) -> Arc<Component> {
-    let component_analysis = builder.get_component_analysis(component_id.item_id);
-    Arc::new(component_analysis.component(component_id).unwrap().clone())
 }
 
 // ---------------------------------------------------------------------------

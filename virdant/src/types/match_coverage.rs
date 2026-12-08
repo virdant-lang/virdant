@@ -7,10 +7,10 @@ use bstr::{BString, ByteSlice};
 use bstr::BStr;
 use indexmap::IndexMap;
 
-use crate::analysis::component::ComponentAnalysis;
+use crate::analysis::element::ElementAnalysis;
 use crate::analysis::symbols::{SymbolId, SymbolKind};
 use crate::common::DriverType;
-use crate::common::{ComponentKind, Width, WordValue};
+use crate::common::{Width, WordValue};
 use crate::common::source::Region;
 use crate::db::Builder;
 use crate::diagnostics::{self, Diagnostic, DiagnosticPayload};
@@ -64,10 +64,10 @@ pub(crate) fn check_match_coverage(
     let net_exempt = {
         let item = crate::types::typing::item_for(builder, match_node.location());
         if matches!(item.kind(), SymbolKind::ModDef) {
-            let component_analysis = builder.get_component_analysis(item.id());
-            driver_rhs_net_target(&component_analysis, match_node, it_context)
+            let element_analysis = builder.get_element_analysis(item.id());
+            driver_rhs_net_target(&element_analysis, match_node, it_context)
                 || (!match_node.is_expression_position()
-                    && arms_only_net_drivers(&component_analysis, it_context, &arms))
+                    && arms_only_net_drivers(&element_analysis, it_context, &arms))
         } else {
             false
         }
@@ -497,7 +497,7 @@ fn pattern_nodes_overlap(
 }
 
 fn subtree_only_net_drivers(
-    component_analysis: &ComponentAnalysis,
+    element_analysis: &ElementAnalysis,
     node: &AstNode<'_>,
     it_context: Option<&BStr>,
 ) -> bool {
@@ -505,22 +505,17 @@ fn subtree_only_net_drivers(
     match node.payload() {
         AstNodePayload::Driver(_) => {
             let Some(target) = node.target() else { return false };
-            let mut path = parsing.string(target).to_owned();
-            crate::analysis::dependency::resolve_it_path(&mut path, it_context);
-            component_analysis
-                .resolve(path.as_bstr())
-                .map(|component| {
-                    matches!(
-                        component.kind(),
-                        Some(ComponentKind::Bus) | Some(ComponentKind::Net)
-                    )
-                })
+            let path = parsing.string(target).to_owned();
+            element_analysis
+                .resolve_it(path.as_bstr(), it_context)
+                .and_then(|id| element_analysis.component(id))
+                .map(|element| element.component_kind().is_net())
                 .unwrap_or(false)
         }
         AstNodePayload::BidirectionalDriver => false,
         _ => {
             for child in node.children() {
-                if !subtree_only_net_drivers(component_analysis, &child, it_context) {
+                if !subtree_only_net_drivers(element_analysis, &child, it_context) {
                     return false;
                 }
             }
@@ -530,12 +525,12 @@ fn subtree_only_net_drivers(
 }
 
 fn arms_only_net_drivers(
-    component_analysis: &ComponentAnalysis,
+    element_analysis: &ElementAnalysis,
     it_context: Option<&BStr>,
     arms: &[(Option<&AstNode<'_>>, &AstNode<'_>)],
 ) -> bool {
     for (_pat, body) in arms {
-        if !subtree_only_net_drivers(component_analysis, body, it_context) {
+        if !subtree_only_net_drivers(element_analysis, body, it_context) {
             return false;
         }
     }
@@ -543,7 +538,7 @@ fn arms_only_net_drivers(
 }
 
 fn driver_rhs_net_target(
-    component_analysis: &ComponentAnalysis,
+    element_analysis: &ElementAnalysis,
     match_node: &AstNode<'_>,
     it_context: Option<&BStr>,
 ) -> bool {
@@ -553,16 +548,11 @@ fn driver_rhs_net_target(
     }
     let parsing = parent.parsing();
     let Some(target) = parent.target() else { return false };
-    let mut path = parsing.string(target).to_owned();
-    crate::analysis::dependency::resolve_it_path(&mut path, it_context);
-    component_analysis
-        .resolve(path.as_bstr())
-        .map(|component| {
-            matches!(
-                component.kind(),
-                Some(ComponentKind::Bus) | Some(ComponentKind::Net)
-            )
-        })
+    let path = parsing.string(target).to_owned();
+    element_analysis
+        .resolve_it(path.as_bstr(), it_context)
+        .and_then(|id| element_analysis.component(id))
+        .map(|element| element.component_kind().is_net())
         .unwrap_or(false)
 }
 

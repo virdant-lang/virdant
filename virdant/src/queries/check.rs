@@ -14,7 +14,7 @@ use indexmap::IndexSet;
 
 use crate::analysis::annotations::{memory_style_annotation, MemoryStyle};
 use crate::analysis::memory_image::{self, memory_image_annotation, MemoryImage, MemoryImageKind};
-use crate::analysis::dependency::resolve_it_path_to_owned;
+use crate::analysis::element::resolve_it_path_to_owned;
 use crate::analysis::symbols::{SymbolId, SymbolKind, SymbolTable};
 use crate::analysis::Location;
 use crate::common::graph::{Graph, VertIndex};

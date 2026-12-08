@@ -11,6 +11,8 @@ use crate::common::source::Region;
 use crate::common::{ComponentKind, Flow};
 use crate::db::Builder;
 use crate::diagnostics::Diagnostic;
+use crate::syntax::ast::AstNode;
+use crate::syntax::payload::AstNodePayload;
 use crate::types::Type;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -277,6 +279,22 @@ impl ElementAnalysis {
     pub fn clock_canonical_by_path(&self, path: &BStr) -> Option<ElementId> {
         self.resolve_dotted(path)
             .and_then(|id| self.clock_canonical(id))
+    }
+
+    pub fn resolve_it(&self, path: &BStr, it_context: Option<&BStr>) -> Option<ElementId> {
+        if path == b"it" {
+            return it_context.and_then(|ctx| self.resolve_dotted(ctx));
+        }
+        if let Some(rest) = path.strip_prefix(b"it.") {
+            let ctx = it_context?;
+            let mut segments: Vec<BString> = ctx
+                .split(|&b| b == b'.')
+                .map(BString::from)
+                .collect();
+            segments.extend(rest.split(|&b| b == b'.').map(BString::from));
+            return self.resolve_names(&segments);
+        }
+        self.resolve_dotted(path)
     }
 
     pub fn resolve(&self, path: &ElementPath) -> Option<ElementId> {
@@ -588,4 +606,54 @@ impl ElementAnalysis {
 
         self.diagnostics = component_analysis.diagnostics();
     }
+}
+
+pub(crate) fn resolve_it_path(
+    path: &mut BString,
+    it_context: Option<&BStr>,
+) {
+    if path.starts_with(b"it.") || path == b"it" {
+        if let Some(ctx) = it_context {
+            if path == b"it" {
+                *path = ctx.to_owned();
+            } else {
+                let suffix: BString = path[3..].to_owned().into();
+                path.clear();
+                path.extend_from_slice(ctx);
+                path.push(b'.');
+                path.extend_from_slice(&suffix);
+            }
+        }
+    }
+}
+
+pub(crate) fn resolve_it_path_to_owned(
+    path: &BStr,
+    it_context: Option<&BStr>,
+) -> BString {
+    let mut resolved = BString::from(path);
+    resolve_it_path(&mut resolved, it_context);
+    resolved
+}
+
+pub(crate) fn find_it_context(node: &AstNode<'_>) -> Option<BString> {
+    let parsing = node.parsing();
+    let mut current_id = node.id();
+    while let Some(parent_id) = parsing.ast_node(current_id).parent {
+        let parent = parsing.ast_node(parent_id);
+        match parent.payload() {
+            AstNodePayload::Submodule(module) => {
+                return Some(parsing.string(module.name.text).to_owned());
+            }
+            AstNodePayload::Component(component) => {
+                return Some(parsing.string(component.name.text).to_owned());
+            }
+            AstNodePayload::Socket(socket) => {
+                return Some(parsing.string(socket.name).to_owned());
+            }
+            _ => {}
+        }
+        current_id = parent_id;
+    }
+    None
 }

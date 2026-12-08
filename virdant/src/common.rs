@@ -106,6 +106,19 @@ impl ComponentKind {
     pub fn is_register(self) -> bool {
         matches!(self, ComponentKind::Reg | ComponentKind::OutgoingReg)
     }
+
+    /// Whether this kind declares a public port: an `Incoming`, an
+    /// `Outgoing`, an `OutgoingWire`, an `OutgoingReg`, or a `Bus`.
+    pub fn is_port(self) -> bool {
+        matches!(
+            self,
+            ComponentKind::Incoming
+                | ComponentKind::Outgoing
+                | ComponentKind::OutgoingWire
+                | ComponentKind::OutgoingReg
+                | ComponentKind::Bus
+        )
+    }
 }
 
 #[derive(Copy, Clone, PartialEq, Eq, Debug, Hash)]

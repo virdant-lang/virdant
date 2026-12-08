@@ -17,8 +17,6 @@ use indexmap::IndexSet;
 use indexmap::IndexMap;
 
 use crate::analysis::dependency::DependencyGraph;
-use crate::analysis::component::Component;
-use crate::analysis::component::ComponentId;
 use crate::analysis::drivers::DriverAnalysis;
 use crate::analysis::elaboration::Elaboration;
 use crate::analysis::location::Location;
@@ -54,7 +52,6 @@ queries! {
     SymbolTable() -> Arc<SymbolTable>;
     SymbolAst(symbol_id: SymbolId) -> AstNodeId; // TODO Should return Location. Also, is this used?
                                                  // TODO Or should this just be Symbol(symbol_id: SymbolId) -> Arc<Symbol>
-    Component(component_id: ComponentId) -> Arc<Component>;
     DriverAnalysis(symbol_id: SymbolId) -> Arc<DriverAnalysis>;
     CheckDrivers(symbol_id: SymbolId) -> Arc<Vec<Diagnostic>>;
     CheckInitial(symbol_id: SymbolId) -> Arc<Vec<Diagnostic>>;
@@ -106,7 +103,6 @@ impl Query {
             crate::analysis::element::build_element_analysis : ElementAnalysis(symbol_id);
             crate::analysis::symbols::build_symboltable : SymbolTable();
             crate::analysis::symbols::build_symbol_ast : SymbolAst(symbol_id);
-            crate::analysis::component::build_component : Component(component_id);
             crate::analysis::drivers::build_driver_analysis : DriverAnalysis(symbol_id);
             crate::analysis::dependency::build_dependency_graph : DependencyGraph(symbol_id);
             crate::queries::dependson::build_dependson_analysis : DependsonAnalysis(symbol_id);
@@ -150,7 +146,6 @@ db_getter!(get_component_analysis : ComponentAnalysis(moddef: SymbolId) -> Arc<C
 db_getter!(get_element_analysis : ElementAnalysis(moddef: SymbolId) -> Arc<ElementAnalysis>);
 db_getter!(get_symboltable : SymbolTable() -> Arc<SymbolTable>);
 db_getter!(get_symbol_ast : SymbolAst(symbol_id: SymbolId) -> AstNodeId);
-db_getter!(get_component : Component(component_id: ComponentId) -> Arc<Component>);
 db_getter!(get_driver_analysis : DriverAnalysis(symbol_id: SymbolId) -> Arc<DriverAnalysis>);
 db_getter!(get_dependency_graph : DependencyGraph(symbol_id: SymbolId) -> Arc<DependencyGraph>);
 db_getter!(get_dependson_analysis : DependsonAnalysis(symbol_id: SymbolId) -> Arc<crate::queries::dependson::DependsonAnalysis>);

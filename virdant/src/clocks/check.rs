@@ -9,7 +9,6 @@ use super::*;
 use bstr::{BString, ByteSlice};
 use crate::analysis::element::{ElementAnalysis, ElementId};
 use crate::analysis::domain::Clock;
-use crate::analysis::dependency::resolve_it_path_to_owned;
 use crate::common::source::Region;
 use crate::common::ComponentKind;
 use crate::db::Builder;
@@ -522,12 +521,11 @@ impl Clocking {
                 let context_path = context.and_then(|context| {
                     self.element_analysis().path_of(context)
                 }).map(|p| self.element_analysis().display_path(p));
-                let name = resolve_it_path_to_owned(
-                    node.parsing().string(path),
-                    context_path.as_ref().map(|path| path.as_bstr()),
-                );
                 self.element_analysis()
-                    .resolve_dotted(name.as_bstr())
+                    .resolve_it(
+                        node.parsing().string(path),
+                        context_path.as_ref().map(|path| path.as_bstr()),
+                    )
                     .is_some_and(|id| {
                         // A clock path can also name a socket or
                         // submodule element, which is not a clock.
@@ -648,11 +646,10 @@ impl Clocking {
         let context_path = context
             .and_then(|context| self.element_analysis().path_of(context))
             .map(|p| self.element_analysis().display_path(p));
-        let name = resolve_it_path_to_owned(
+        self.element_analysis().resolve_it(
             node.parsing().string(path),
             context_path.as_ref().map(|path| path.as_bstr()),
-        );
-        self.element_analysis().resolve_dotted(name.as_bstr())
+        )
     }
 
     /// Checks one `:=:` / `#=#` connection: both operands join to one

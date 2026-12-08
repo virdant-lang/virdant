@@ -443,10 +443,15 @@ fn compute_resolved_referents(
             out.push((referent, owner_id));
             continue;
         }
-        if let Referent::Component(comp_id) = &referent {
-            let comp_analysis = db.get_component_analysis(comp_id.item_id());
-            if let Some(comp) = comp_analysis.component(*comp_id) {
-                let full_path: BString = format!("{prefix}.{}", comp.path()).into();
+        if let Referent::Component { moddef, element } = &referent {
+            let element_analysis = db.get_element_analysis(*moddef);
+            if element_analysis.element(*element).is_some() {
+                let full_path: BString = format!(
+                    "{}.{}",
+                    prefix,
+                    element_analysis.path_string(*element).to_str_lossy(),
+                )
+                .into();
                 if let Some(elab_comp) = elaboration.resolve(&full_path) {
                     out.push((referent, elab_comp.id()));
                 }

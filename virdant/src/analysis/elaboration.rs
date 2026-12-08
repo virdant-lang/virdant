@@ -11,7 +11,8 @@ use indexmap::{IndexMap, IndexSet};
 
 use crate::analysis::Location;
 use crate::analysis::element::{ElementAnalysis, ElementId};
-use crate::analysis::dependency::{EdgeKind, resolve_it_path_to_owned};
+use crate::analysis::dependency::EdgeKind;
+use crate::analysis::element::resolve_it_path_to_owned;
 use crate::analysis::drivers::{Driver, DriverAnalysis};
 use crate::analysis::memory_image::{memory_image_annotation, MemoryImage};
 use crate::analysis::symbols::SymbolId;

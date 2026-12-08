@@ -1,9 +1,10 @@
 #![allow(dead_code)]
 use std::sync::Arc;
-use bstr::{BString, ByteSlice};
+use bstr::{BStr, BString, ByteSlice};
 
-use crate::analysis::component::ComponentId;
+use crate::analysis::element::{find_it_context, resolve_it_path_to_owned, ElementId};
 use crate::analysis::drivers::{Driver, DriverIf, DriverMatch, WriteIndex};
+use crate::analysis::symbols::SymbolId;
 use crate::common::WordValue;
 use crate::db::Db;
 use crate::sim::payload;
@@ -81,7 +82,10 @@ impl Expr {
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Referent {
-    Component(ComponentId),
+    Component {
+        moddef: SymbolId,
+        element: ElementId,
+    },
     Location(Location),
     /// The component that owns the driver expression being evaluated:
     /// used for `when` drivers with no matching clause / no else clause
@@ -587,37 +591,18 @@ fn convert_ast_expr(db: &Db, loc: Location, env: &[Type], types: &mut TypeIntern
 
     let payload = match node.payload() {
         AstNodePayload::ExprReference => {
-            let mut name = parsing.string(node.path().unwrap()).to_owned();
-            let needs_it_rewrite = name.starts_with(b"it.") || name == b"it";
-            let mut it_target: Option<BString> = None;
+            let raw_name = parsing.string(node.path().unwrap()).to_owned();
+            let name = resolve_it_path_to_owned(
+                raw_name.as_bstr(),
+                find_it_context(&node).as_deref().map(BStr::new),
+            );
             let mut current_id = loc.ast_node_id();
             loop {
                 let current = parsing.ast_node(current_id);
                 if current.is_item() { break; }
-                if needs_it_rewrite && it_target.is_none() {
-                    match current.payload() {
-                        AstNodePayload::Submodule(m) =>
-                            it_target = Some(parsing.string(m.name.text).to_owned()),
-                        AstNodePayload::Component(c) =>
-                            it_target = Some(parsing.string(c.name.text).to_owned()),
-                        AstNodePayload::Socket(s) =>
-                            it_target = Some(parsing.string(s.name).to_owned()),
-                        _ => {}
-                    }
-                }
                 current_id = current.parent()
                     .map(|p| p.id())
                     .expect("ExprReference not contained in any item");
-            }
-            if let Some(target) = it_target {
-                if name == b"it" {
-                    name = target;
-                } else {
-                    let suffix: BString = name[3..].to_owned().into();
-                    name = target;
-                    name.push(b'.');
-                    name.extend_from_slice(&suffix);
-                }
             }
             let item_node = parsing.ast_node(current_id);
             let item_name = parsing.string(item_node.name().unwrap()).to_owned();
@@ -625,14 +610,22 @@ fn convert_ast_expr(db: &Db, loc: Location, env: &[Type], types: &mut TypeIntern
             let item_symbol = symboltable
                 .resolve_item_in_package(item_name.as_bstr(), loc.package())
                 .unwrap();
-            let component_analysis = db.get_component_analysis(item_symbol.id());
+            let element_analysis = db.get_element_analysis(item_symbol.id());
             // Pattern-bound variables (introduced by enclosing match arms)
             // shadow components in the surrounding module scope, matching the
             // semantics used by the typechecker and Verilog backend.
             if let Some(bound_loc) = resolve_pattern_binding(&parsing, loc.ast_node_id(), name.as_bstr()) {
                 ExprPayload::Reference(payload::Reference { referent: Referent::Location(bound_loc) })
-            } else if let Some(component) = component_analysis.resolve(name.as_bstr()) {
-                ExprPayload::Reference(payload::Reference { referent: Referent::Component(component.id()) })
+            } else if let Some(element) = element_analysis
+                .resolve_dotted(name.as_bstr())
+                .filter(|id| element_analysis.is_component(*id))
+            {
+                ExprPayload::Reference(payload::Reference {
+                    referent: Referent::Component {
+                        moddef: item_symbol.id(),
+                        element,
+                    },
+                })
             } else {
                 todo!("ExprReference {:?} does not resolve to a component or a pattern-bound variable", name)
             }
