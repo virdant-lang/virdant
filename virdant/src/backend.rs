@@ -14,6 +14,7 @@ use std::path::Path;
 
 use crate::db::Db;
 
+pub mod rtlil;
 pub mod verilog;
 
 /// A code-generation backend: emits all of its output files under
@@ -31,7 +32,7 @@ pub trait Backend {
 }
 
 /// The names [`by_name`] accepts.
-pub const KNOWN_BACKENDS: &[&str] = &["verilog"];
+pub const KNOWN_BACKENDS: &[&str] = &["verilog", "rtlil"];
 
 /// Resolve a backend by name.  `None` when the name is not a known
 /// backend; callers should produce a clean error (listing
@@ -39,6 +40,7 @@ pub const KNOWN_BACKENDS: &[&str] = &["verilog"];
 pub fn by_name(name: &str) -> Option<Box<dyn Backend>> {
     match name {
         "verilog" => Some(Box::new(verilog::VerilogBackend)),
+        "rtlil" => Some(Box::new(rtlil::RtlilBackend)),
         _ => None,
     }
 }

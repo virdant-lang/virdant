@@ -136,19 +136,20 @@ pub fn run_toolchain(
     part: Option<&BString>,
     freq_mhz: Option<f64>,
     toolchain: Toolchain,
+    backend: &str,
     yosys: &YosysOptions,
     opts: PnrOptions,
 ) -> Result<(), String> {
     match toolchain {
         Toolchain::Ice40 => {
-            synth_ice40(builddir, project, top, part, yosys)?;
+            synth_ice40(builddir, project, top, part, backend, yosys)?;
             pnr_ice40(builddir, project, top, part, freq_mhz, opts)?;
             pack_ice40(builddir, project)
         }
         // `--freq` for nextpnr-xilinx is a separate follow-up; the
         // Xilinx runner is left untouched until then.
         Toolchain::Xilinx => {
-            synth_xilinx(builddir, project, top, yosys)?;
+            synth_xilinx(builddir, project, top, backend, yosys)?;
             pnr_xilinx(builddir, project, part, opts)?;
             pack_xilinx(builddir, project, part)
         }
@@ -201,11 +202,12 @@ pub fn run_synth(
     top: &str,
     part: Option<&BString>,
     toolchain: Toolchain,
+    backend: &str,
     yosys: &YosysOptions,
 ) -> Result<(), String> {
     match toolchain {
-        Toolchain::Ice40 => synth_ice40(builddir, project, top, part, yosys),
-        Toolchain::Xilinx => synth_xilinx(builddir, project, top, yosys),
+        Toolchain::Ice40 => synth_ice40(builddir, project, top, part, backend, yosys),
+        Toolchain::Xilinx => synth_xilinx(builddir, project, top, backend, yosys),
     }
 }
 
@@ -277,21 +279,33 @@ pub fn flash_bitstream(
 /// per command:
 ///
 /// ```text
+/// read_rtlil <include_dir>/design.il     (rtlil backend only)
 /// read_verilog -I <include_dir> <sv_files>
 /// <pre commands>
 /// <synth_command>   (includes any extra flags)
 /// <post commands>
 /// ```
 ///
+/// The read line depends on the code-generation backend that produced
+/// the build directory: the `verilog` backend reads the emitted
+/// `*.sv` files, while the `rtlil` backend reads its single
+/// `design.il` first and then any ext-module Verilog under `ext/`
+/// (which the `{sv_files}` glob still finds, since the rtlil backend
+/// writes no `*.sv` of its own).
+///
 /// With an override, the named script file is read and used verbatim
 /// after substituting the placeholders `{include_dir}`, `{sv_files}`,
-/// `{top}`, `{json}`, and (ice40 only) `{device}`.
+/// `{top}`, `{json}`, and (ice40 only) `{device}`.  `{sv_files}` lists
+/// the Verilog files the built-in flow would read — under the rtlil
+/// backend that is just the ext-module Verilog, and the override's
+/// script is responsible for reading `design.il` itself.
 fn build_yosys_script(
     include_dir: &Path,
     sv_files: &[PathBuf],
     top: &str,
     project_json: &Path,
     synth_command: &str,
+    backend: &str,
     yosys: &YosysOptions,
     device: Option<&str>,
 ) -> Result<String, String> {
@@ -324,11 +338,24 @@ fn build_yosys_script(
         .iter()
         .map(|p| p.to_string_lossy().into_owned())
         .collect();
-    let mut lines = vec![format!(
-        "read_verilog -I {} {}",
-        include_dir.to_string_lossy(),
-        sv_list.join(" "),
-    )];
+    let mut lines = vec![];
+    if backend == "rtlil" {
+        // The rtlil backend's output, read before any ext-module
+        // Verilog (yosys resolves instance targets later, in
+        // `hierarchy`, so the order is not load-bearing — but the
+        // design comes first, matching how it is built).
+        lines.push(format!(
+            "read_rtlil {}",
+            include_dir.join("design.il").to_string_lossy(),
+        ));
+    }
+    if !sv_list.is_empty() {
+        lines.push(format!(
+            "read_verilog -I {} {}",
+            include_dir.to_string_lossy(),
+            sv_list.join(" "),
+        ));
+    }
     lines.extend(yosys.pre.iter().cloned());
     lines.push(synth_command.to_string());
     lines.extend(yosys.post.iter().cloned());
@@ -366,6 +393,7 @@ fn synth_ice40(
     project: &str,
     top: &str,
     part: Option<&BString>,
+    backend: &str,
     yosys: &YosysOptions,
 ) -> Result<(), String> {
     let builddir = builddir.to_path_buf();
@@ -387,6 +415,7 @@ fn synth_ice40(
         top,
         &project_json,
         &synth_command,
+        backend,
         yosys,
         Some(device),
     )?;
@@ -515,6 +544,7 @@ fn synth_xilinx(
     builddir: &Path,
     project: &str,
     top: &str,
+    backend: &str,
     yosys: &YosysOptions,
 ) -> Result<(), String> {
     let builddir = builddir.to_path_buf();
@@ -534,6 +564,7 @@ fn synth_xilinx(
         // The Xilinx flow writes the netlist with an explicit
         // write_json at the end, after any [synth.yosys] post commands.
         &format!("{synth_command}; write_json {}", project_json.to_string_lossy()),
+        backend,
         yosys,
         None,
     )?;

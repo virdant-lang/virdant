@@ -250,15 +250,24 @@ exactly one Clock; writing `on clock` there is a WARNING.
 
 ## Flows
 
-- `vir build` — compile the design to Verilog into `build/` (self-contained:
-  one module per Virdant module, same names and ports) plus
+- `vir build` — compile the design into `build/` (self-contained: one
+  module per Virdant module, same names and ports) plus
   `build/virmanifest.json`. No optimization; a faithful translation.
   - `--backend <NAME>` — emit with a different code-generation backend
     (default `verilog`). Precedence: `--backend` flag > `[build] backend`
     in `virdant.toml` > default. An unknown name errors, listing the
-    known backends.
-- `vir synth` — yosys synthesis of the built Verilog; netlist at
+    known backends. `verilog` writes one `*.sv` per package; `rtlil`
+    writes a single Yosys-loadable `build/design.il` (modules carry
+    fully-qualified `\package::Module` names).
+- `vir synth` — yosys synthesis of the built design; netlist at
   `build/<project>.json`. Platform comes from the top module's `for` clause.
+  The read step follows the backend: the Verilog backend's `*.sv` files
+  are read with `read_verilog`; the rtlil backend's `design.il` is read
+  with `read_rtlil`, followed by any ext-module Verilog under `build/ext/`
+  (still `read_verilog`). A `[synth.yosys] script` override sees
+  `{sv_files}` listing exactly those Verilog files — under the rtlil
+  backend that is just the ext modules, and the override's script must
+  read `design.il` itself.
 - `vir pnr` — place-and-route (nextpnr) reusing that netlist. Flags:
   - `--tries <N>` (default 1) — run across several seeds, keep the best.
   - `--seed <N>` (default 1) — base seed.

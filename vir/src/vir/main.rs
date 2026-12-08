@@ -423,6 +423,10 @@ struct BitstreamPlan {
     platform_name: String,
     project: String,
     builddir: PathBuf,
+    /// The code-generation backend that produced the build directory
+    /// (the `[build] backend` manifest key; `bitstream` defines no
+    /// `--backend` flag).
+    backend: String,
     verilog_top: String,
     part: Option<BString>,
     freq_mhz: Option<f64>,
@@ -644,6 +648,7 @@ fn plan_bitstream(args: &Args) -> BitstreamPlan {
         platform_name,
         project,
         builddir,
+        backend,
         verilog_top,
         part,
         freq_mhz,
@@ -668,7 +673,7 @@ fn bitstream(args: &Args) -> String {
     let plan = plan_bitstream(args);
     let mut opts = vir_common::build::PnrOptions::default();
     opts.extra_args = plan.pnr_extra_args;
-    vir_common::build::run_toolchain(&plan.builddir, &plan.project, &plan.verilog_top, plan.part.as_ref(), plan.freq_mhz, plan.toolchain, &plan.yosys, opts)
+    vir_common::build::run_toolchain(&plan.builddir, &plan.project, &plan.verilog_top, plan.part.as_ref(), plan.freq_mhz, plan.toolchain, &plan.backend, &plan.yosys, opts)
         .unwrap_or_else(|e| {
             eprintln!("Toolchain error: {e}");
             std::process::exit(1);
@@ -684,7 +689,7 @@ fn bitstream(args: &Args) -> String {
 /// (e.g. to inspect it, or to re-run PnR separately).
 fn synth(args: &Args) {
     let plan = plan_bitstream(args);
-    vir_common::build::run_synth(&plan.builddir, &plan.project, &plan.verilog_top, plan.part.as_ref(), plan.toolchain, &plan.yosys)
+    vir_common::build::run_synth(&plan.builddir, &plan.project, &plan.verilog_top, plan.part.as_ref(), plan.toolchain, &plan.backend, &plan.yosys)
         .unwrap_or_else(|e| {
             eprintln!("Toolchain error: {e}");
             std::process::exit(1);
@@ -748,7 +753,7 @@ fn upload(args: &Args, tries: u32, seed: u32, allow_timing_failure: bool) {
     let plan = plan_bitstream(args);
     let mut opts = pnr_options(tries, seed, allow_timing_failure);
     opts.extra_args = plan.pnr_extra_args;
-    vir_common::build::run_toolchain(&plan.builddir, &plan.project, &plan.verilog_top, plan.part.as_ref(), plan.freq_mhz, plan.toolchain, &plan.yosys, opts)
+    vir_common::build::run_toolchain(&plan.builddir, &plan.project, &plan.verilog_top, plan.part.as_ref(), plan.freq_mhz, plan.toolchain, &plan.backend, &plan.yosys, opts)
         .unwrap_or_else(|e| {
             eprintln!("Toolchain error: {e}");
             std::process::exit(1);
