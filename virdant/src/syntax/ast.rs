@@ -461,6 +461,34 @@ impl<'p> AstNode<'p> {
         }
     }
 
+    pub fn unused_path_node(&self) -> Option<AstNode<'_>> {
+        match &self.payload {
+            AstNodePayload::ModDefStmtUnused => Some(self.child(0)),
+            _ => None,
+        }
+    }
+
+    pub fn it_body(&self) -> Option<AstNode<'_>> {
+        match &self.payload {
+            AstNodePayload::It => Some(self.child(0)),
+            _ => None,
+        }
+    }
+
+    pub fn on_region_clock(&self) -> Option<AstNode<'_>> {
+        match &self.payload {
+            AstNodePayload::OnRegion => Some(self.child(0)),
+            _ => None,
+        }
+    }
+
+    pub fn on_region_body(&self) -> Option<AstNode<'_>> {
+        match &self.payload {
+            AstNodePayload::OnRegion => Some(self.child(1)),
+            _ => None,
+        }
+    }
+
     pub fn driver_type(&self) -> Option<DriverType> {
         match &self.payload {
             AstNodePayload::Driver(driver) => Some(driver.driver_type),

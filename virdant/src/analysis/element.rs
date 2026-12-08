@@ -2113,8 +2113,7 @@ fn collect_references_in_expr(
     let mut stack: Vec<AstNodeId> = vec![expr.id()];
     while let Some(node_id) = stack.pop() {
         let node = parsing.ast_node(node_id);
-        if matches!(node.payload(), AstNodePayload::ExprTap) {
-            let path_node = node.child(0);
+        if let Some(path_node) = node.tapped() {
             if let Some(component) =
                 resolve_path_component(
                     &path_node,
@@ -2193,9 +2192,10 @@ fn collect_references(
                             target_str = ctx.to_owned();
                         }
                     }
-                    if let Some(component) = flat.resolve(target_str.as_bstr()) {
-                        let target_loc = stmt.child(0).location();
-                        flat.references.insert(target_loc, (component.id(), ReferenceKind::DriverTarget));
+                    if let Some(component) = flat.resolve(target_str.as_bstr())
+                        && let Some(target_node) = stmt.driver_target_node()
+                    {
+                        flat.references.insert(target_node.location(), (component.id(), ReferenceKind::DriverTarget));
                     }
                 }
                 if let Some(expr_node) = stmt.driver() {
@@ -2208,26 +2208,26 @@ fn collect_references(
             }
             AstNodePayload::BidirectionalDriver => {
                 let parsing = stmt.parsing;
-                let lhs_node = stmt.child(0);
-                let rhs_node = stmt.child(1);
-                for side_node in [&lhs_node, &rhs_node] {
-                    if let Some(side_path) = side_node.path() {
-                        let mut side_str = parsing.string(side_path).to_owned();
-                        if let Some(ctx) = it_context {
-                            if side_str.starts_with(b"it.") {
-                                let suffix: BString = side_str[3..].to_owned().into();
-                                side_str = ctx.to_owned();
-                                side_str.push(b'.');
-                                side_str.extend_from_slice(&suffix);
-                            } else if side_str == b"it" {
-                                side_str = ctx.to_owned();
+                if let (Some(lhs_node), Some(rhs_node)) = (stmt.connection_lhs(), stmt.connection_rhs()) {
+                    for side_node in [&lhs_node, &rhs_node] {
+                        if let Some(side_path) = side_node.path() {
+                            let mut side_str = parsing.string(side_path).to_owned();
+                            if let Some(ctx) = it_context {
+                                if side_str.starts_with(b"it.") {
+                                    let suffix: BString = side_str[3..].to_owned().into();
+                                    side_str = ctx.to_owned();
+                                    side_str.push(b'.');
+                                    side_str.extend_from_slice(&suffix);
+                                } else if side_str == b"it" {
+                                    side_str = ctx.to_owned();
+                                }
                             }
-                        }
-                        if let Some(component) =
-                            flat.resolve(side_str.as_bstr())
-                        {
-                            flat.references
-                                .insert(side_node.location(), (component.id(), ReferenceKind::Expr));
+                            if let Some(component) =
+                                flat.resolve(side_str.as_bstr())
+                            {
+                                flat.references
+                                    .insert(side_node.location(), (component.id(), ReferenceKind::Expr));
+                            }
                         }
                     }
                 }
@@ -2238,8 +2238,8 @@ fn collect_references(
                 if let Some(it_block) = children
                     .iter()
                     .find(|c| matches!(c.payload(), AstNodePayload::It))
+                    && let Some(block) = it_block.it_body()
                 {
-                    let block = &it_block.children()[0];
                     let name_with_context =
                         if let Some(ctx) = it_context {
                             let mut new_name = BString::from(ctx);
@@ -2281,8 +2281,7 @@ fn collect_references(
                                 );
                             }
                         }
-                    } else if matches!(child.payload(), AstNodePayload::It) {
-                        let block = &child.children()[0];
+                    } else if let Some(block) = child.it_body() {
                         let name_with_context =
                             if let Some(ctx) = it_context {
                                 let mut new_name = BString::from(ctx);
@@ -2318,9 +2317,10 @@ fn collect_references(
                 }
             }
             AstNodePayload::OnRegion => {
-                let children = stmt.children();
-                collect_references_in_expr(&children[0], flat, it_context);
-                collect_references(&children[1].children(), flat, it_context);
+                if let (Some(clock_expr), Some(body)) = (stmt.on_region_clock(), stmt.on_region_body()) {
+                    collect_references_in_expr(&clock_expr, flat, it_context);
+                    collect_references(&body.children(), flat, it_context);
+                }
             }
             AstNodePayload::IndexedDriver(_) => {
                 let parsing = stmt.parsing;
@@ -2336,9 +2336,10 @@ fn collect_references(
                             target_str = ctx.to_owned();
                         }
                     }
-                    if let Some(component) = flat.resolve(target_str.as_bstr()) {
-                        let target_loc = stmt.child(0).location();
-                        flat.references.insert(target_loc, (component.id(), ReferenceKind::DriverTarget));
+                    if let Some(component) = flat.resolve(target_str.as_bstr())
+                        && let Some(target_node) = stmt.driver_target_node()
+                    {
+                        flat.references.insert(target_node.location(), (component.id(), ReferenceKind::DriverTarget));
                     }
                 }
                 if let Some(index_node) = stmt.driver_index() {
@@ -2359,8 +2360,7 @@ fn collect_references(
             AstNodePayload::Socket(socket) => {
                 let name = stmt.parsing.string(socket.name);
                 for child in stmt.children() {
-                    if matches!(child.payload(), AstNodePayload::It) {
-                        let block = &child.children()[0];
+                    if let Some(block) = child.it_body() {
                         let name_with_context =
                             if let Some(ctx) = it_context {
                                 let mut new_name = BString::from(ctx);
@@ -2435,8 +2435,9 @@ fn collect_references(
             }
             AstNodePayload::ModDefStmtUnused => {
                 let parsing = stmt.parsing;
-                let path_node = stmt.child(0);
-                if let Some(path_interned) = path_node.path() {
+                if let Some(path_node) = stmt.unused_path_node()
+                    && let Some(path_interned) = path_node.path()
+                {
                     let mut resolved =
                         parsing.string(path_interned).to_owned();
                     resolve_it_path(

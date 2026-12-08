@@ -835,7 +835,7 @@ fn missing_platform_ports_action(
     let platform_id = resolve_platform_for(&mut builder, moddef_symbol.id).ok()??;
 
     let platform_ports = db.get_ports_of(platform_id);
-    // A module bound to a platform *inherits* its ports: the component
+    // A module bound to a platform *inherits* its ports: the element
     // analysis synthesizes them (`Element::synthetic`), so
     // `get_ports_of(moddef)` already contains them even when the body
     // is empty.  The quickfix must offer exactly the ports the module

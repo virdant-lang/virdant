@@ -386,7 +386,7 @@ fn elaborate_module(
                 let id = SignalId(components.len());
                 let clock = if let Some(clock_node) = stmt.clock() {
                     // Resolve the clock reference (e.g. `clock` in `reg x : T on clock`)
-                    // to the ElaboratedComponent of the already-accumulated clock component
+                    // to the SignalId of the already-accumulated clock component
                     // (e.g. `top.clock`).  The incoming clock port is always declared before
                     // any reg in the source, so it is guaranteed to be in `components` already.
                     clock_node.path().and_then(|interned| {
@@ -742,7 +742,7 @@ pub(crate) fn build_elaboration(builder: &mut Builder, top: SymbolId) -> Arc<Ela
         vec![],
     );
 
-    // Build a reverse index: fully-elaborated path -> ElaboratedComponent.
+    // Build a reverse index: fully-elaborated path -> SignalId.
     let path_to_id: IndexMap<BString, SignalId> = components
         .iter()
         .enumerate()
@@ -764,7 +764,7 @@ pub(crate) fn build_elaboration(builder: &mut Builder, top: SymbolId) -> Arc<Ela
     }
 
     // Resolve aliases: when a component's driver is a bare reference expression,
-    // find the ElaboratedComponent it names.  (Socket-connection aliases
+    // find the SignalId it names.  (Socket-connection aliases
     // set above take precedence.)
     let aliases: Vec<Option<SignalId>> = components
         .iter()

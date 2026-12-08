@@ -36,7 +36,7 @@ pub(super) fn resolve_reference_target(db: &Db, parsing: &Parsing, package: Pack
         }
         AstNodePayload::Path(path_payload) => {
             // A bare path: the driver target / reference spelling,
-            // resolved in the enclosing module's component analysis.
+            // resolved in the enclosing module's element analysis.
             let item = enclosing_item(db, parsing, package, node_id)?;
             let element_analysis = db.get_element_analysis(item.id);
             let path_str = parsing.string(path_payload.path);
