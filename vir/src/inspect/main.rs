@@ -301,8 +301,8 @@ fn dump_components(location: &ProjectLocation, moddef_fqn: &str) {
 
     let symboltable = db.get_symboltable();
     let moddef = symboltable.resolve_item_fqn(moddef_fqn.as_bytes().as_bstr()).unwrap();
-    let component_analysis = db.get_component_analysis(moddef.id());
-    dbg!(&component_analysis);
+    let element_analysis = db.get_element_analysis(moddef.id());
+    dbg!(&element_analysis);
 }
 
 fn dump_ports(location: &ProjectLocation, moddef_fqn: &str) {

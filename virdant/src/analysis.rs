@@ -2,7 +2,6 @@
 //! and their key result types
 
 pub mod annotations;
-pub mod component;
 pub mod domain;
 pub mod element;
 pub mod location;

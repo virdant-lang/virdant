@@ -122,7 +122,7 @@ pub struct ElaboratedComponent {
 
 /// The module-level identity of a component's driver statement: the
 /// module definition whose body contains the statement, and the component
-/// of that module's `ComponentAnalysis` which the statement targets.
+/// of that module's `ElementAnalysis` which the statement targets.
 ///
 /// An elaborated component's driver is not always written in the
 /// component's own module (`incoming` ports and parent-driven socket
@@ -386,7 +386,7 @@ fn elaborate_module(
                 let id = SignalId(components.len());
                 let clock = if let Some(clock_node) = stmt.clock() {
                     // Resolve the clock reference (e.g. `clock` in `reg x : T on clock`)
-                    // to the ElaboratedComponentId of the already-accumulated clock component
+                    // to the ElaboratedComponent of the already-accumulated clock component
                     // (e.g. `top.clock`).  The incoming clock port is always declared before
                     // any reg in the source, so it is guaranteed to be in `components` already.
                     clock_node.path().and_then(|interned| {
@@ -742,7 +742,7 @@ pub(crate) fn build_elaboration(builder: &mut Builder, top: SymbolId) -> Arc<Ela
         vec![],
     );
 
-    // Build a reverse index: fully-elaborated path -> ElaboratedComponentId.
+    // Build a reverse index: fully-elaborated path -> ElaboratedComponent.
     let path_to_id: IndexMap<BString, SignalId> = components
         .iter()
         .enumerate()
@@ -764,7 +764,7 @@ pub(crate) fn build_elaboration(builder: &mut Builder, top: SymbolId) -> Arc<Ela
     }
 
     // Resolve aliases: when a component's driver is a bare reference expression,
-    // find the ElaboratedComponentId it names.  (Socket-connection aliases
+    // find the ElaboratedComponent it names.  (Socket-connection aliases
     // set above take precedence.)
     let aliases: Vec<Option<SignalId>> = components
         .iter()

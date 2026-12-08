@@ -420,13 +420,13 @@ fn densify(
 }
 
 /// Resolve every `Referent::Component` inside `expr` to the
-/// `ElaboratedComponentId` it names, given that `expr` lives on `owner_id`
+/// `ElaboratedComponent` it names, given that `expr` lives on `owner_id`
 /// (so references are evaluated in `owner_id`'s scope).
 ///
 /// Returns entries in expression-DFS order, preserving duplicates — the eval
 /// `Context` walks them in reverse insertion order, so order matters.
 /// `Referent::Location` entries (pattern-bound variables) carry no
-/// `ElaboratedComponentId` and are dropped here; they are bound at runtime
+/// `ElaboratedComponent` and are dropped here; they are bound at runtime
 /// inside `eval_match` instead.
 fn compute_resolved_referents(
     db: &Db,
@@ -601,7 +601,7 @@ fn build_clock_domains(
 /// Map each clock component to the set of registers that list it in their `on` clause.
 ///
 /// This reads directly from `ElaboratedComponent::clock()`, which is already
-/// resolved to an `ElaboratedComponentId` during elaboration.
+/// resolved to an `ElaboratedComponent` during elaboration.
 fn build_clock_sensitivities(
     elaboration: &Elaboration,
 ) -> IndexMap<SignalId, IndexSet<SignalId>> {

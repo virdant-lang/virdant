@@ -11,8 +11,6 @@ use bstr::ByteSlice;
 use indexmap::IndexMap;
 use indexmap::IndexSet;
 
-use crate::analysis::component::Component;
-use crate::analysis::component::ComponentAnalysis;
 use crate::analysis::element::{resolve_it_path_to_owned, ElementAnalysis, ElementId};
 use crate::analysis::Location;
 use crate::analysis::symbols::SymbolId;
@@ -583,7 +581,7 @@ fn collect_cond_refs_in_expr(
                 }
                 // References shadowed by a match-arm pattern binding name
                 // the pattern variable, not a component.
-                if crate::analysis::component::is_shadowed_by_pattern(
+                if crate::analysis::element::is_shadowed_by_pattern(
                     parsing,
                     node_id,
                     name.as_bstr(),
@@ -638,7 +636,7 @@ fn collect_references_in_expr(
                 }
                 // References shadowed by a match-arm pattern binding name
                 // the pattern variable, not a component.
-                if crate::analysis::component::is_shadowed_by_pattern(
+                if crate::analysis::element::is_shadowed_by_pattern(
                     parsing,
                     node_id,
                     name.as_bstr(),
@@ -679,28 +677,3 @@ fn add_edge(
         .push(DependencyEdge { dependee, kind, site });
 }
 
-/// Resolve a Path node to a Component, handling `it` resolution.
-pub(crate) fn resolve_path_component(
-    node: &AstNode<'_>,
-    parsing: &crate::syntax::parsing::Parsing,
-    component_analysis: &ComponentAnalysis,
-    it_context: Option<&BStr>,
-) -> Option<Component> {
-    if let Some(path_interned) = node.path() {
-        let mut resolved = parsing.string(path_interned).to_owned();
-        if resolved.starts_with(b"it.") || resolved == b"it" {
-            if let Some(ctx) = it_context {
-                if resolved == b"it" {
-                    resolved = ctx.to_owned();
-                } else {
-                    let suffix: BString = resolved[3..].to_owned().into();
-                    resolved = ctx.to_owned();
-                    resolved.push(b'.');
-                    resolved.extend_from_slice(&suffix);
-                }
-            }
-        }
-        return component_analysis.resolve(resolved.as_bstr());
-    }
-    None
-}

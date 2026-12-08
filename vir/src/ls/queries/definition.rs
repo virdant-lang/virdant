@@ -38,20 +38,22 @@ pub(super) fn resolve_reference_target(db: &Db, parsing: &Parsing, package: Pack
             // A bare path: the driver target / reference spelling,
             // resolved in the enclosing module's component analysis.
             let item = enclosing_item(db, parsing, package, node_id)?;
-            let component_analysis = db.get_component_analysis(item.id);
+            let element_analysis = db.get_element_analysis(item.id);
             let path_str = parsing.string(path_payload.path);
-            component_analysis.resolve(path_str)
-                .map(|comp| comp.location())
+            element_analysis.resolve_dotted(path_str)
+                .and_then(|id| element_analysis.element(id))
+                .map(|element| element.location())
         }
         AstNodePayload::ExprReference => {
             // ExprReference wraps a Path child; node.path() extracts its
             // interned string.
             let Some(path_interned) = node.path() else { return None; };
             let item = enclosing_item(db, parsing, package, node_id)?;
-            let component_analysis = db.get_component_analysis(item.id);
+            let element_analysis = db.get_element_analysis(item.id);
             let path_str = parsing.string(path_interned);
-            component_analysis.resolve(path_str)
-                .map(|comp| comp.location())
+            element_analysis.resolve_dotted(path_str)
+                .and_then(|id| element_analysis.element(id))
+                .map(|element| element.location())
         }
         AstNodePayload::Import(import) => {
             // An `import foo` statement names a package; its

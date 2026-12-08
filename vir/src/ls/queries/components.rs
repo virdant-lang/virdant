@@ -38,13 +38,14 @@ pub fn component_kind_str(kind: ComponentKind) -> &'static str {
 /// The components of a module (or platform) definition.
 pub fn components(db: &Db, item: &Symbol) -> Vec<ComponentEntry> {
     let package = item.location.package();
-    let analysis = db.get_component_analysis(item.id);
-    analysis.components().into_iter()
-        .map(|(_path, component)| ComponentEntry {
-            path: component.path().to_str_lossy().into_owned(),
-            kind: component.kind().map(component_kind_str),
-            typ: component.typ().map(|typ| type_to_source(db, package, &typ)),
-            synthetic: component.synthetic(),
-        })
+    let analysis = db.get_element_analysis(item.id);
+    analysis.components().iter()
+        .filter_map(|&id| analysis.component(id)
+            .map(|element| ComponentEntry {
+                path: analysis.path_string(id).to_str_lossy().into_owned(),
+                kind: Some(component_kind_str(element.component_kind())),
+                typ: element.typ().cloned().map(|typ| type_to_source(db, package, &typ)),
+                synthetic: element.synthetic(),
+            }))
         .collect()
 }
