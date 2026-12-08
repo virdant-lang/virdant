@@ -253,6 +253,10 @@ exactly one Clock; writing `on clock` there is a WARNING.
 - `vir build` — compile the design to Verilog into `build/` (self-contained:
   one module per Virdant module, same names and ports) plus
   `build/virmanifest.json`. No optimization; a faithful translation.
+  - `--backend <NAME>` — emit with a different code-generation backend
+    (default `verilog`). Precedence: `--backend` flag > `[build] backend`
+    in `virdant.toml` > default. An unknown name errors, listing the
+    known backends.
 - `vir synth` — yosys synthesis of the built Verilog; netlist at
   `build/<project>.json`. Platform comes from the top module's `for` clause.
 - `vir pnr` — place-and-route (nextpnr) reusing that netlist. Flags:
@@ -299,3 +303,5 @@ top = "top::Top"
 - `[prog] top` — the design entry point, a package-qualified moddef name
   (`"top::Top"`); a bare module name (`"Top"`) also works. A missing
   `[prog] top` fails `run`/`build`/the flows before any external tool runs.
+- `[build] backend` — the code-generation backend for `vir build`/`vir
+  bitstream` (default `"verilog"`); overridden by the `--backend` flag.

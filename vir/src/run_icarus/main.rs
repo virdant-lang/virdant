@@ -74,8 +74,10 @@ fn run_icarus(location: &ProjectLocation, vcd: Option<&str>) {
 
     std::fs::create_dir_all(&builddir).unwrap();
     common::copy_ext_dir(&builddir);
-    let verilog = virdant::verilog::conversion::convert_db_to_verilog(&db);
-    verilog.write_in_dir(&builddir).unwrap();
+    if let Err(error) = vir_common::build::emit(&db, "verilog", &builddir) {
+        eprintln!("ERROR: {error}");
+        std::process::exit(1);
+    }
     println!("Wrote Verilog to {}", builddir.to_string_lossy());
 
     let bin_name = project;

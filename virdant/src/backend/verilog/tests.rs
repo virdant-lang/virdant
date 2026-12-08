@@ -389,6 +389,7 @@ macro_rules! assign_non_blocking {
 }
 
 use super::*;
+use super::emit::compute_expr_width;
 
 
 /// An `IndexRange` with constant bounds has a known width of

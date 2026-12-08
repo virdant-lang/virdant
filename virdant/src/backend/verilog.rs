@@ -1,7 +1,33 @@
-//! Converts the checked analysis database into a Verilog AST,
-//! translating modules, ports, drivers, match expressions, and
-//! primitive operations into Verilog elements using an `ExprScheduler`
-//! to hoist non-inline expressions into temporaries.
+//! The Verilog code-generation backend: lowers the checked `Db`
+//! into a Verilog AST (`ast`) and emits it (`emit`), translating
+//! modules, ports, drivers, match expressions, and primitive
+//! operations.  Non-inline expressions are hoisted into
+//! temporaries by the `ExprScheduler`.
+
+mod ast;
+pub mod expr;
+mod emit;
+mod macros;
+mod names;
+mod stmt;
+
+#[cfg(test)]
+mod tests;
+
+pub use ast::{
+    Always, Assign, BinOp, Element, Expr, Initial, Memory, MemoryInit, Module, Port, PortKind,
+    Reg, Submodule, Tran, UnOp, Verilog, VerilogFile, Wire,
+};
+pub use names::{exact_verilog_name, valid_verilog_name};
+pub use stmt::{Assert, AssignBlocking, AssignNonBlocking, Case, CaseItem, CasePattern, CaseZ,
+    Display, If, PatternLit, Stmt};
+
+use crate::backend::Backend;
+
+// The conversion proper: `convert_db_to_verilog` translates modules,
+// ports, drivers, match expressions, and primitive operations into
+// Verilog elements, using an `ExprScheduler` to hoist non-inline
+// expressions into temporaries.
 
 use indexmap::IndexMap;
 use std::hash::{Hash, Hasher};
@@ -25,7 +51,7 @@ use crate::types::typing::Primitive;
 use crate::types::typing::Tag;
 use crate::types::context::Referent;
 use crate::types::{Type, Typing};
-use crate::verilog::{self, valid_verilog_name};
+// (`valid_verilog_name` is re-exported at this module's root.)
 use crate::util::parse_word_literal;
 
 /// Must be one of: "x", "z", "0", "1".
@@ -47,9 +73,9 @@ enum ClockSource {
 /// converting expressions that cannot be expressed inline (e.g., `match` → `casez`).
 struct ExprScheduler {
     counter: usize,
-    extra_elements: Vec<verilog::Element>,
+    extra_elements: Vec<Element>,
     /// Substitution map: bound pattern-variable names → their Verilog extraction expressions.
-    subst: IndexMap<String, verilog::Expr>,
+    subst: IndexMap<String, Expr>,
     /// For each pattern-bound name in `subst`, the AST node id of the
     /// `match` node whose arm pattern bound it.  This lets a `let`
     /// binding shadow the pattern variable (and vice versa) by
@@ -57,7 +83,7 @@ struct ExprScheduler {
     subst_scope: IndexMap<String, AstNodeId>,
     /// Statements to be prepended into the current sequential always block (collected from
     /// match expressions encountered while `in_sequential` is true).
-    sequential_stmts: Vec<verilog::Stmt>,
+    sequential_stmts: Vec<Stmt>,
     /// Whether we are currently scheduling within a sequential (clocked) context.
     in_sequential: bool,
 }
@@ -91,17 +117,17 @@ impl ExprScheduler {
     }
 
     /// Schedule a Verilog element to be emitted alongside the module.
-    fn push(&mut self, element: verilog::Element) {
+    fn push(&mut self, element: Element) {
         self.extra_elements.push(element);
     }
 
     /// Drain all scheduled elements for insertion into the module.
-    fn drain(&mut self) -> Vec<verilog::Element> {
+    fn drain(&mut self) -> Vec<Element> {
         std::mem::take(&mut self.extra_elements)
     }
 
     /// Drain all statements scheduled for the current sequential always block.
-    fn drain_sequential_stmts(&mut self) -> Vec<verilog::Stmt> {
+    fn drain_sequential_stmts(&mut self) -> Vec<Stmt> {
         std::mem::take(&mut self.sequential_stmts)
     }
 }
@@ -111,7 +137,7 @@ impl ExprScheduler {
 /// Caller must have verified that the database is free of errors (e.g. via
 /// `virdant::util::check_db`); this function performs no validation and assumes
 /// the input is well-formed.
-pub fn convert_db_to_verilog(db: &Db) -> verilog::Verilog {
+pub fn convert_db_to_verilog(db: &Db) -> Verilog {
     let mut converter = Converter::new(db);
     let mut verilog = converter.run();
     verilog.normalize();
@@ -167,7 +193,7 @@ impl<'d> Converter<'d> {
         }
     }
 
-    fn run(&mut self) -> verilog::Verilog {
+    fn run(&mut self) -> Verilog {
         self.build_module_info();
         let mut files = vec![];
         let packages = self.db.get_packages();
@@ -176,7 +202,7 @@ impl<'d> Converter<'d> {
                 files.push(file);
             }
         }
-        verilog::Verilog { files }
+        Verilog { files }
     }
 
     fn build_module_info(&mut self) {
@@ -396,7 +422,7 @@ impl<'d> Converter<'d> {
         result
     }
 
-    fn convert_package(&mut self, package: PackageId) -> Option<verilog::VerilogFile> {
+    fn convert_package(&mut self, package: PackageId) -> Option<VerilogFile> {
         let parsing = self.db.get_parsing(package);
         let package_name = self.db.get_packages().name(package).to_str_lossy().into_owned();
         let symboltable = self.db.get_symboltable();
@@ -436,7 +462,7 @@ impl<'d> Converter<'d> {
         if modules.is_empty() {
             return None;
         }
-        Some(verilog::VerilogFile {
+        Some(VerilogFile {
             name: format!("{package_name}.sv"),
             modules,
         })
@@ -452,7 +478,7 @@ impl<'d> Converter<'d> {
         package: PackageId,
         item_ast: AstNode,
         mono: Option<&MonoModule>,
-    ) -> verilog::Module {
+    ) -> Module {
         let AstNodePayload::ModDef(moddef) = item_ast.payload() else {
             panic!("expected ModDef");
         };
@@ -471,7 +497,7 @@ impl<'d> Converter<'d> {
         let element_analysis = self.db.get_element_analysis(moddef_symbol.id());
 
         let mut scheduler = ExprScheduler::new();
-        let mut elements: Vec<verilog::Element> = vec![];
+        let mut elements: Vec<Element> = vec![];
         // reg name -> the clock it is clocked by: an explicit `on <EXPR>`
         // clause, or — when this module declares exactly one Clock-typed
         // component — that component as the implicit `on`.
@@ -483,7 +509,7 @@ impl<'d> Converter<'d> {
         // Gather ports using get_ports_of, substituting the mono
         // instantiation's type arguments when converting a generic def.
         let ports_of = self.db.get_ports_of(moddef_symbol.id());
-        let mut ports: Vec<verilog::Port> = vec![];
+        let mut ports: Vec<Port> = vec![];
         for port in ports_of.iter() {
             use bstr::ByteSlice;
             let name = port.path.to_str_lossy().into_owned();
@@ -496,11 +522,11 @@ impl<'d> Converter<'d> {
                 .and_then(|id| element_analysis.component(id))
                 .is_some_and(|element| element.component_kind() == ComponentKind::OutgoingReg);
             let port_kind = if is_outgoing_reg {
-                verilog::PortKind::Reg
+                PortKind::Reg
             } else {
-                verilog::PortKind::Wire
+                PortKind::Wire
             };
-            ports.push(verilog::Port {
+            ports.push(Port {
                 name: port_name,
                 kind: port_kind,
                 dir: port.dir,
@@ -539,13 +565,13 @@ impl<'d> Converter<'d> {
                             if let Some(clock_node) = clock_child {
                                 // Wire with explicit `on clock` — treat exactly like a Reg.
                                 sequential_regs.insert(name.clone(), ClockSource::Explicit(clock_node.id()));
-                                elements.push(verilog::Element::Reg(verilog::Reg {
+                                elements.push(Element::Reg(Reg {
                                     name: valid_verilog_name(&name),
                                     width,
                                     expr: None,
                                 }));
                             } else {
-                                elements.push(verilog::Element::Wire(verilog::Wire {
+                                elements.push(Element::Wire(Wire {
                                     name: valid_verilog_name(&name),
                                     width,
                                     expr: None,
@@ -561,14 +587,14 @@ impl<'d> Converter<'d> {
                             } else if let Some(implicit_clock_name) = &implicit_clock {
                                 sequential_regs.insert(name.clone(), ClockSource::Implicit(implicit_clock_name.clone()));
                             }
-                            elements.push(verilog::Element::Reg(verilog::Reg {
+                            elements.push(Element::Reg(Reg {
                                 name: valid_verilog_name(&name),
                                 width,
                                 expr: None,
                             }));
                         }
                         ComponentKind::Net => {
-                            elements.push(verilog::Element::Wire(verilog::Wire {
+                            elements.push(Element::Wire(Wire {
                                 name: valid_verilog_name(&name),
                                 width,
                                 expr: None,
@@ -588,7 +614,7 @@ impl<'d> Converter<'d> {
                                 // Invalid depth: already diagnosed.
                                 continue;
                             };
-                            elements.push(verilog::Element::Memory(verilog::Memory {
+                            elements.push(Element::Memory(Memory {
                                 name: valid_verilog_name(&name),
                                 width,
                                 depth,
@@ -628,13 +654,13 @@ impl<'d> Converter<'d> {
                             };
                             if let Some(words) = image_words {
                                 let mem_name = valid_verilog_name(&name);
-                                let stmts: Vec<verilog::Stmt> = words
+                                let stmts: Vec<Stmt> = words
                                     .into_iter()
                                     .enumerate()
                                     .map(|(index, value)| {
-                                        verilog::Stmt::AssignBlocking(verilog::AssignBlocking {
+                                        Stmt::AssignBlocking(AssignBlocking {
                                             name: format!("{mem_name}[{index}]"),
-                                            expr: verilog::Expr::WordLit(verilog::expr::WordLit {
+                                            expr: Expr::WordLit(expr::WordLit {
                                                 value,
                                                 width,
                                                 radix: Radix::Hex,
@@ -643,7 +669,7 @@ impl<'d> Converter<'d> {
                                     })
                                     .collect();
                                 if !stmts.is_empty() {
-                                    elements.push(verilog::Element::Initial(verilog::Initial { stmts }));
+                                    elements.push(Element::Initial(Initial { stmts }));
                                 }
                             }
                         }
@@ -694,13 +720,13 @@ impl<'d> Converter<'d> {
                             }
                         };
                     for (port_name, width) in &ports_info {
-                        elements.push(verilog::Element::Wire(verilog::Wire {
+                        elements.push(Element::Wire(Wire {
                             name: valid_verilog_name(&format!("{raw_name}.{port_name}")),
                             width: *width,
                             expr: None,
                         }));
                     }
-                    elements.push(verilog::Element::Submodule(verilog::Submodule {
+                    elements.push(Element::Submodule(Submodule {
                         name: valid_verilog_name(&raw_name),
                         submodule_name: sub_name,
                         ports: ports_info.into_iter().map(|(n, _)| n).collect(),
@@ -713,9 +739,9 @@ impl<'d> Converter<'d> {
         }
 
         // Second pass: drivers via DriverAnalysis
-        let mut hole_displays: Vec<verilog::Element> = vec![];
-        let mut combinational: Vec<verilog::Element> = vec![];
-        let mut sequential: Vec<verilog::Element> = vec![];
+        let mut hole_displays: Vec<Element> = vec![];
+        let mut combinational: Vec<Element> = vec![];
+        let mut sequential: Vec<Element> = vec![];
 
         let driver_analysis = self.db.get_driver_analysis(moddef_symbol.id());
         for (comp_id, comp_drivers) in driver_analysis.drivers() {
@@ -738,7 +764,7 @@ impl<'d> Converter<'d> {
                     let Some(clock) = component.clock() else {
                         continue; // unresolved clock: already diagnosed
                     };
-                    let clock_expr = verilog::Expr::Reference(verilog::expr::Reference {
+                    let clock_expr = Expr::Reference(expr::Reference {
                         name: valid_verilog_name(&clock.to_str_lossy()),
                     });
                     scheduler.in_sequential = true;
@@ -748,7 +774,7 @@ impl<'d> Converter<'d> {
                     scheduler.in_sequential = false;
                     let mut all_stmts = scheduler.drain_sequential_stmts();
                     all_stmts.extend(stmts);
-                    sequential.push(verilog::Element::Always(verilog::Always {
+                    sequential.push(Element::Always(Always {
                         clock: Some(clock_expr),
                         stmts: all_stmts,
                     }));
@@ -758,8 +784,8 @@ impl<'d> Converter<'d> {
                 // Collect holes from this driver tree
                 for region in self.collect_driver_holes(driver) {
                     let message = format!("\"HOLE: ? at {region}\"");
-                    hole_displays.push(verilog::Element::Initial(verilog::Initial {
-                        stmts: vec![verilog::Stmt::Display(verilog::Display {
+                    hole_displays.push(Element::Initial(Initial {
+                        stmts: vec![Stmt::Display(Display {
                             message: message.into(),
                             exprs: vec![],
                         })],
@@ -780,9 +806,9 @@ impl<'d> Converter<'d> {
                         let reg_name = valid_verilog_name(&path);
                         let reg_width = type_width(&typ, self.db);
                         for elem in elements.iter_mut() {
-                            if let verilog::Element::Wire(w) = elem {
+                            if let Element::Wire(w) = elem {
                                 if w.name == reg_name {
-                                    *elem = verilog::Element::Reg(verilog::Reg {
+                                    *elem = Element::Reg(Reg {
                                         name: reg_name.clone(),
                                         width: reg_width,
                                         expr: None,
@@ -799,7 +825,7 @@ impl<'d> Converter<'d> {
                             self.convert_expr(package, clock_node, &clock_type, self.db, &mut scheduler)
                         }
                         ClockSource::Implicit(implicit_clock_name) => {
-                            verilog::Expr::Reference(verilog::expr::Reference {
+                            Expr::Reference(expr::Reference {
                                 name: valid_verilog_name(implicit_clock_name),
                             })
                         }
@@ -814,7 +840,7 @@ impl<'d> Converter<'d> {
                         }
                         _ => {
                             let expr = self.convert_driver_to_expr(package, driver, &typ, net, &mut scheduler);
-                            vec![verilog::Stmt::AssignNonBlocking(verilog::AssignNonBlocking {
+                            vec![Stmt::AssignNonBlocking(AssignNonBlocking {
                                 index: None,
                                 name: valid_verilog_name(&path),
                                 expr,
@@ -824,14 +850,14 @@ impl<'d> Converter<'d> {
                     scheduler.in_sequential = false;
                     let mut all_stmts = scheduler.drain_sequential_stmts();
                     all_stmts.extend(stmts);
-                    sequential.push(verilog::Element::Always(verilog::Always {
+                    sequential.push(Element::Always(Always {
                         clock: Some(clock_expr),
                         stmts: all_stmts,
                     }));
                 } else {
                     let strength = self.driver_strength(driver);
                     let expr = self.convert_driver_to_expr(package, driver, &typ, net, &mut scheduler);
-                    combinational.push(verilog::Element::Assign(verilog::Assign {
+                    combinational.push(Element::Assign(Assign {
                         name: valid_verilog_name(&path),
                         expr,
                         strength,
@@ -854,7 +880,7 @@ impl<'d> Converter<'d> {
         // Explicit `initial` values, keyed by Verilog name. These are built from
         // DriverAnalysis (not from `Element::Reg`) so that `outgoing reg`s, which
         // are emitted as `output reg` ports with no `Element::Reg`, are included.
-        let mut initial_exprs: IndexMap<String, verilog::Expr> = IndexMap::new();
+        let mut initial_exprs: IndexMap<String, Expr> = IndexMap::new();
         for (comp_id, locs) in driver_analysis.initials() {
             let Some(component) = element_analysis.component(*comp_id) else { continue };
             let Some(typ) = component.typ().cloned().map(|t| self.mono_substitute(t)) else { continue };
@@ -874,17 +900,17 @@ impl<'d> Converter<'d> {
 
         // Every reg gets an initial value: its explicit `initial` if present,
         // otherwise 0.
-        let mut init_stmts: Vec<verilog::Stmt> = elements.iter()
+        let mut init_stmts: Vec<Stmt> = elements.iter()
             .filter_map(|e| {
-                let verilog::Element::Reg(reg) = e else { return None };
+                let Element::Reg(reg) = e else { return None };
                 let expr = initial_exprs.shift_remove(&reg.name).unwrap_or_else(|| {
-                    verilog::Expr::WordLit(verilog::expr::WordLit {
+                    Expr::WordLit(expr::WordLit {
                         value: 0,
                         width: reg.width,
                         radix: Radix::Dec,
                     })
                 });
-                Some(verilog::Stmt::AssignBlocking(verilog::AssignBlocking {
+                Some(Stmt::AssignBlocking(AssignBlocking {
                     name: reg.name.clone(),
                     expr,
                 }))
@@ -892,13 +918,13 @@ impl<'d> Converter<'d> {
             .collect();
         // Remaining explicit initials (e.g. `outgoing reg`s).
         for (name, expr) in initial_exprs {
-            init_stmts.push(verilog::Stmt::AssignBlocking(verilog::AssignBlocking { name, expr }));
+            init_stmts.push(Stmt::AssignBlocking(AssignBlocking { name, expr }));
         }
         if !init_stmts.is_empty() {
-            elements.push(verilog::Element::Initial(verilog::Initial { stmts: init_stmts }));
+            elements.push(Element::Initial(Initial { stmts: init_stmts }));
         }
 
-        verilog::Module { name: module_name, is_ext: mono.is_none() && moddef.is_ext, ports, elements, origin: module_origin }
+        Module { name: module_name, is_ext: mono.is_none() && moddef.is_ext, ports, elements, origin: module_origin }
     }
 
     /// The `$readmemh` initialization of an `@image_hex` memory, with
@@ -911,7 +937,7 @@ impl<'d> Converter<'d> {
         package: PackageId,
         stmt: &AstNode<'_>,
         _name: &str,
-    ) -> Option<verilog::MemoryInit> {
+    ) -> Option<MemoryInit> {
         let parsing = self.db.get_parsing(package);
         let Some(image) = memory_image_annotation(&parsing, stmt)
             .map(|(kind, arg, _)| {
@@ -929,7 +955,7 @@ impl<'d> Converter<'d> {
             return None;
         };
         let image_path = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
-        Some(verilog::MemoryInit::Readmemh {
+        Some(MemoryInit::Readmemh {
             file: image_path.display().to_string(),
         })
     }
@@ -980,7 +1006,7 @@ impl<'d> Converter<'d> {
         }
     }
 
-    /// Convert a `Driver` tree to a single `verilog::Expr` (for combinational / Continuous drivers).
+    /// Convert a `Driver` tree to a single `Expr` (for combinational / Continuous drivers).
     /// `Driver::If` becomes a right-associative ternary chain (`cond ? then : else`).
     fn convert_driver_to_expr(
         &self,
@@ -989,7 +1015,7 @@ impl<'d> Converter<'d> {
         typ: &Type,
         net: bool,
         scheduler: &mut ExprScheduler,
-    ) -> verilog::Expr {
+    ) -> Expr {
         match driver {
             Driver::Expr(_, loc) => {
                 let parsing = self.db.get_parsing(loc.package());
@@ -1004,12 +1030,12 @@ impl<'d> Converter<'d> {
         }
     }
 
-    fn driver_default_expr(&self, typ: &Type, net: bool) -> verilog::Expr {
+    fn driver_default_expr(&self, typ: &Type, net: bool) -> Expr {
         let width = type_width(typ, self.db);
         if net {
-            verilog::Expr::ZLit(verilog::expr::ZLit { width })
+            Expr::ZLit(expr::ZLit { width })
         } else {
-            verilog::Expr::XLit(verilog::expr::XLit { width })
+            Expr::XLit(expr::XLit { width })
         }
     }
 
@@ -1064,7 +1090,7 @@ impl<'d> Converter<'d> {
         typ: &Type,
         net: bool,
         scheduler: &mut ExprScheduler,
-    ) -> verilog::Expr {
+    ) -> Expr {
         let else_expr = match &driver_if.else_clause {
             Some(else_driver) => self.convert_driver_to_expr(package, else_driver, typ, net, scheduler),
             None => self.driver_default_expr(typ, net),
@@ -1076,7 +1102,7 @@ impl<'d> Converter<'d> {
             let cond_type = self.node_type(package, &cond_node).unwrap_or(Type::Bit);
             let cond_expr = self.convert_expr(package, cond_node, &cond_type, self.db, scheduler);
             let then_expr = self.convert_driver_to_expr(package, sub_driver, typ, net, scheduler);
-            verilog::Expr::If(verilog::expr::If {
+            Expr::If(expr::If {
                 cond: Box::new(cond_expr),
                 then_expr: Box::new(then_expr),
                 else_expr: Box::new(acc),
@@ -1094,7 +1120,7 @@ impl<'d> Converter<'d> {
         typ: &Type,
         path: &str,
         scheduler: &mut ExprScheduler,
-    ) -> Vec<verilog::Stmt> {
+    ) -> Vec<Stmt> {
         // Else stmts (empty when there is no else clause).
         let else_stmts = match &driver_if.else_clause {
             Some(else_driver) => self.convert_latched_driver_to_stmts(package, else_driver, typ, path, scheduler),
@@ -1108,7 +1134,7 @@ impl<'d> Converter<'d> {
             let cond_type = self.node_type(package, &cond_node).unwrap_or(Type::Bit);
             let cond_expr = self.convert_expr(package, cond_node, &cond_type, self.db, scheduler);
             let then_stmts = self.convert_latched_driver_to_stmts(package, sub_driver, typ, path, scheduler);
-            vec![verilog::Stmt::If(verilog::If {
+            vec![Stmt::If(If {
                 cond: cond_expr,
                 stmts: then_stmts,
                 else_stmts: acc_else,
@@ -1125,7 +1151,7 @@ impl<'d> Converter<'d> {
         typ: &Type,
         path: &str,
         scheduler: &mut ExprScheduler,
-    ) -> Vec<verilog::Stmt> {
+    ) -> Vec<Stmt> {
         let db = self.db;
         let subject_parsing = db.get_parsing(driver_match.subject.package());
         let subject_node = subject_parsing.ast_node(driver_match.subject.ast_node_id());
@@ -1133,7 +1159,7 @@ impl<'d> Converter<'d> {
         let subject_expr = self.convert_expr(package, subject_node, &subject_typ, db, scheduler);
         let result_width = type_width(typ, db);
         let assigned_name = valid_verilog_name(path);
-        let mut case_items: Vec<verilog::CaseItem> = vec![];
+        let mut case_items: Vec<CaseItem> = vec![];
         let mut has_else = false;
 
         for (pat_loc, sub_driver) in &driver_match.arms {
@@ -1143,12 +1169,12 @@ impl<'d> Converter<'d> {
             let pattern = self.build_case_pattern(&pat_node, &subject_expr, &subject_typ, scheduler, &mut bound_keys);
             let arm_stmts = self.convert_latched_driver_to_stmts(package, sub_driver, typ, path, scheduler);
             scheduler.remove_bound_keys(&bound_keys);
-            case_items.push(verilog::CaseItem { pattern, stmts: arm_stmts });
+            case_items.push(CaseItem { pattern, stmts: arm_stmts });
         }
 
         if let Some(else_driver) = &driver_match.else_clause {
             let else_stmts = self.convert_latched_driver_to_stmts(package, else_driver, typ, path, scheduler);
-            case_items.push(verilog::CaseItem { pattern: verilog::CasePattern::Default, stmts: else_stmts });
+            case_items.push(CaseItem { pattern: CasePattern::Default, stmts: else_stmts });
             has_else = true;
         }
 
@@ -1156,13 +1182,13 @@ impl<'d> Converter<'d> {
         // register holds its current value (no assignment = hold in a clocked always block).
         if !has_else {
             let _ = (result_width, assigned_name);
-            case_items.push(verilog::CaseItem {
-                pattern: verilog::CasePattern::Default,
+            case_items.push(CaseItem {
+                pattern: CasePattern::Default,
                 stmts: vec![],
             });
         }
 
-        vec![verilog::Stmt::CaseZ(verilog::CaseZ { subject: subject_expr, items: case_items })]
+        vec![Stmt::CaseZ(CaseZ { subject: subject_expr, items: case_items })]
     }
 
     /// Convert a `Driver::Match` into a Verilog expression using a temp-reg + always @(*) casez.
@@ -1173,7 +1199,7 @@ impl<'d> Converter<'d> {
         typ: &Type,
         net: bool,
         scheduler: &mut ExprScheduler,
-    ) -> verilog::Expr {
+    ) -> Expr {
         let db = self.db;
         let subject_parsing = db.get_parsing(driver_match.subject.package());
         let subject_node = subject_parsing.ast_node(driver_match.subject.ast_node_id());
@@ -1187,7 +1213,7 @@ impl<'d> Converter<'d> {
         // `always @(*)` casez over a constant subject has no sensitivities
         // and would never trigger in Icarus (or any simulator).
         if let Some(subject_bits) = const_bits_of_expr(&subject_expr) {
-            let mut winner: Option<verilog::Expr> = None;
+            let mut winner: Option<Expr> = None;
             for (pat_loc, sub_driver) in &driver_match.arms {
                 let pat_parsing = db.get_parsing(pat_loc.package());
                 let pat_node = pat_parsing.ast_node(pat_loc.ast_node_id());
@@ -1206,18 +1232,18 @@ impl<'d> Converter<'d> {
                 Some(arm_expr) => arm_expr,
                 None => match &driver_match.else_clause {
                     Some(else_driver) => self.convert_driver_to_expr(package, else_driver, typ, net, scheduler),
-                    None => verilog::Expr::XLit(verilog::expr::XLit { width: result_width }),
+                    None => Expr::XLit(expr::XLit { width: result_width }),
                 },
             };
-            scheduler.push(verilog::Element::Wire(verilog::Wire {
+            scheduler.push(Element::Wire(Wire {
                 name: temp_name.clone(),
                 width: result_width,
                 expr: Some(selected),
             }));
-            return verilog::Expr::Reference(verilog::expr::Reference { name: temp_name });
+            return Expr::Reference(expr::Reference { name: temp_name });
         }
 
-        let mut case_items: Vec<verilog::CaseItem> = vec![];
+        let mut case_items: Vec<CaseItem> = vec![];
         let mut has_else = false;
 
         for (pat_loc, sub_driver) in &driver_match.arms {
@@ -1227,9 +1253,9 @@ impl<'d> Converter<'d> {
             let pattern = self.build_case_pattern(&pat_node, &subject_expr, &subject_typ, scheduler, &mut bound_keys);
             let arm_expr = self.convert_driver_to_expr(package, sub_driver, typ, net, scheduler);
             scheduler.remove_bound_keys(&bound_keys);
-            case_items.push(verilog::CaseItem {
+            case_items.push(CaseItem {
                 pattern,
-                stmts: vec![verilog::Stmt::AssignBlocking(verilog::AssignBlocking {
+                stmts: vec![Stmt::AssignBlocking(AssignBlocking {
                     name: temp_name.clone(),
                     expr: arm_expr,
                 })],
@@ -1238,9 +1264,9 @@ impl<'d> Converter<'d> {
 
         if let Some(else_driver) = &driver_match.else_clause {
             let else_expr = self.convert_driver_to_expr(package, else_driver, typ, net, scheduler);
-            case_items.push(verilog::CaseItem {
-                pattern: verilog::CasePattern::Default,
-                stmts: vec![verilog::Stmt::AssignBlocking(verilog::AssignBlocking {
+            case_items.push(CaseItem {
+                pattern: CasePattern::Default,
+                stmts: vec![Stmt::AssignBlocking(AssignBlocking {
                     name: temp_name.clone(),
                     expr: else_expr,
                 })],
@@ -1249,23 +1275,23 @@ impl<'d> Converter<'d> {
         }
 
         if !has_else {
-            case_items.push(verilog::CaseItem {
-                pattern: verilog::CasePattern::Default,
-                stmts: vec![verilog::Stmt::AssignBlocking(verilog::AssignBlocking {
+            case_items.push(CaseItem {
+                pattern: CasePattern::Default,
+                stmts: vec![Stmt::AssignBlocking(AssignBlocking {
                     name: temp_name.clone(),
                     expr: self.driver_default_expr(typ, net),
                 })],
             });
         }
 
-        scheduler.push(verilog::Element::Reg(verilog::Reg { name: temp_name.clone(), width: result_width, expr: None }));
-        let casez_stmt = verilog::Stmt::CaseZ(verilog::CaseZ { subject: subject_expr, items: case_items });
+        scheduler.push(Element::Reg(Reg { name: temp_name.clone(), width: result_width, expr: None }));
+        let casez_stmt = Stmt::CaseZ(CaseZ { subject: subject_expr, items: case_items });
         if scheduler.in_sequential {
             scheduler.sequential_stmts.push(casez_stmt);
         } else {
-            scheduler.push(verilog::Element::Always(verilog::Always { clock: None, stmts: vec![casez_stmt] }));
+            scheduler.push(Element::Always(Always { clock: None, stmts: vec![casez_stmt] }));
         }
-        verilog::Expr::Reference(verilog::expr::Reference { name: temp_name })
+        Expr::Reference(expr::Reference { name: temp_name })
     }
 
     fn convert_latched_driver_to_stmts(
@@ -1275,7 +1301,7 @@ impl<'d> Converter<'d> {
         typ: &Type,
         path: &str,
         scheduler: &mut ExprScheduler,
-    ) -> Vec<verilog::Stmt> {
+    ) -> Vec<Stmt> {
         match driver {
             Driver::Expr(_, loc) => {
                 let parsing = self.db.get_parsing(loc.package());
@@ -1288,7 +1314,7 @@ impl<'d> Converter<'d> {
                     );
                 }
                 let expr = self.convert_expr(package, expr_node, typ, self.db, scheduler);
-                vec![verilog::Stmt::AssignNonBlocking(verilog::AssignNonBlocking {
+                vec![Stmt::AssignNonBlocking(AssignNonBlocking {
                     index: None,
                     name: valid_verilog_name(path),
                     expr,
@@ -1313,7 +1339,7 @@ impl<'d> Converter<'d> {
                 let rhs_parsing = self.db.get_parsing(rhs.package());
                 let rhs_node = rhs_parsing.ast_node(rhs.ast_node_id());
                 let rhs_expr = self.convert_expr(package, rhs_node, typ, self.db, scheduler);
-                vec![verilog::Stmt::AssignNonBlocking(verilog::AssignNonBlocking {
+                vec![Stmt::AssignNonBlocking(AssignNonBlocking {
                     index: Some(index_expr),
                     name: valid_verilog_name(path),
                     expr: rhs_expr,
@@ -1342,7 +1368,7 @@ impl<'d> Converter<'d> {
         typ: &Type,
         target_name: &str,
         scheduler: &mut ExprScheduler,
-    ) -> Vec<verilog::Stmt> {
+    ) -> Vec<Stmt> {
         let db = self.db;
         let children = node.children();
         let subject = children[0].clone();
@@ -1350,7 +1376,7 @@ impl<'d> Converter<'d> {
         let subject_expr = self.convert_expr(package, subject, &subject_typ, db, scheduler);
         let result_width = type_width(typ, db);
         let assigned_name = valid_verilog_name(target_name);
-        let mut case_items: Vec<verilog::CaseItem> = vec![];
+        let mut case_items: Vec<CaseItem> = vec![];
         let mut has_else = false;
         let mut idx = 1;
         while idx < children.len() {
@@ -1367,7 +1393,7 @@ impl<'d> Converter<'d> {
 
             let mut bound_keys: Vec<String> = vec![];
             let pattern = match pat.as_ref().map(|p| p.payload()) {
-                None => { has_else = true; verilog::CasePattern::Default },
+                None => { has_else = true; CasePattern::Default },
                 Some(AstNodePayload::PatEnumerant(_)) => {
                     let pat = pat.unwrap();
                     self.build_enumerant_case_pattern(&pat, &subject_typ)
@@ -1382,19 +1408,19 @@ impl<'d> Converter<'d> {
                     let (value, _lit_width) = parse_word_literal(&literal);
                     let width = type_width(&subject_typ, db);
                     let pat_str = format!("{:0>width$b}", value, width = width as usize);
-                    verilog::CasePattern::PatternLit(verilog::PatternLit { width, radix: Radix::Bin, pattern: pat_str })
+                    CasePattern::PatternLit(PatternLit { width, radix: Radix::Bin, pattern: pat_str })
                 }
                 Some(AstNodePayload::PatBitLit(pat_bit_lit)) => {
                     let pat_str = if pat_bit_lit.literal { "1".to_string() } else { "0".to_string() };
-                    verilog::CasePattern::PatternLit(verilog::PatternLit { width: 1, radix: Radix::Bin, pattern: pat_str })
+                    CasePattern::PatternLit(PatternLit { width: 1, radix: Radix::Bin, pattern: pat_str })
                 }
                 _ => unreachable!("expected pattern node"),
             };
             let body_expr = self.convert_expr(package, body, typ, db, scheduler);
             scheduler.remove_bound_keys(&bound_keys);
-            case_items.push(verilog::CaseItem {
+            case_items.push(CaseItem {
                 pattern,
-                stmts: vec![verilog::Stmt::AssignNonBlocking(verilog::AssignNonBlocking {
+                stmts: vec![Stmt::AssignNonBlocking(AssignNonBlocking {
                     index: None,
                     name: assigned_name.clone(),
                     expr: body_expr,
@@ -1403,28 +1429,28 @@ impl<'d> Converter<'d> {
         }
         // Default arm: drive X — only when the match has no `else` arm of its own.
         if !has_else {
-            case_items.push(verilog::CaseItem {
-                pattern: verilog::CasePattern::Default,
-                stmts: vec![verilog::Stmt::AssignNonBlocking(verilog::AssignNonBlocking {
+            case_items.push(CaseItem {
+                pattern: CasePattern::Default,
+                stmts: vec![Stmt::AssignNonBlocking(AssignNonBlocking {
                     index: None,
                     name: assigned_name.clone(),
-                    expr: verilog::Expr::XLit(verilog::expr::XLit { width: result_width }),
+                    expr: Expr::XLit(expr::XLit { width: result_width }),
                 })],
             });
         }
-        vec![verilog::Stmt::CaseZ(verilog::CaseZ { subject: subject_expr, items: case_items })]
+        vec![Stmt::CaseZ(CaseZ { subject: subject_expr, items: case_items })]
     }
 
-    /// Convert a pattern AST node into a `verilog::CasePattern`, registering any bound
+    /// Convert a pattern AST node into a `CasePattern`, registering any bound
     /// variable substitutions into `scheduler.subst` and recording their keys in `bound_keys`.
     fn build_case_pattern(
         &self,
         pat_node: &AstNode,
-        subject_expr: &verilog::Expr,
+        subject_expr: &Expr,
         subject_typ: &Type,
         scheduler: &mut ExprScheduler,
         bound_keys: &mut Vec<String>,
-    ) -> verilog::CasePattern {
+    ) -> CasePattern {
         match pat_node.payload() {
             AstNodePayload::PatEnumerant(_) => {
                 self.build_enumerant_case_pattern(pat_node, subject_typ)
@@ -1437,11 +1463,11 @@ impl<'d> Converter<'d> {
                 let (value, _lit_width) = parse_word_literal(&literal);
                 let width = type_width(subject_typ, self.db);
                 let pat_str = format!("{:0>width$b}", value, width = width as usize);
-                verilog::CasePattern::PatternLit(verilog::PatternLit { width, radix: Radix::Bin, pattern: pat_str })
+                CasePattern::PatternLit(PatternLit { width, radix: Radix::Bin, pattern: pat_str })
             }
             AstNodePayload::PatBitLit(pat_bit_lit) => {
                 let pat_str = if pat_bit_lit.literal { "1".to_string() } else { "0".to_string() };
-                verilog::CasePattern::PatternLit(verilog::PatternLit { width: 1, radix: Radix::Bin, pattern: pat_str })
+                CasePattern::PatternLit(PatternLit { width: 1, radix: Radix::Bin, pattern: pat_str })
             }
             AstNodePayload::PatIdent(pat_ident) => {
                 // Ident patterns match everything and bind the entire subject to the variable.
@@ -1452,7 +1478,7 @@ impl<'d> Converter<'d> {
                 }
                 bound_keys.push(var_name);
                 let width = type_width(subject_typ, self.db);
-                verilog::CasePattern::PatternLit(verilog::PatternLit {
+                CasePattern::PatternLit(PatternLit {
                     width,
                     radix: Radix::Bin,
                     pattern: "?".repeat(width as usize),
@@ -1461,7 +1487,7 @@ impl<'d> Converter<'d> {
             AstNodePayload::PatDontcare => {
                 // Dontcare patterns match everything without binding.
                 let width = type_width(subject_typ, self.db);
-                verilog::CasePattern::PatternLit(verilog::PatternLit {
+                CasePattern::PatternLit(PatternLit {
                     width,
                     radix: Radix::Bin,
                     pattern: "?".repeat(width as usize),
@@ -1483,11 +1509,11 @@ impl<'d> Converter<'d> {
     fn build_ctor_case_pattern(
         &self,
         pat_node: &AstNode,
-        subject_expr: &verilog::Expr,
+        subject_expr: &Expr,
         subject_typ: &Type,
         scheduler: &mut ExprScheduler,
         bound_keys: &mut Vec<String>,
-    ) -> verilog::CasePattern {
+    ) -> CasePattern {
         let Type::Usual(typedef_sym, args) = subject_typ else {
             unreachable!("ctor pattern subject must be a typedef type, got {subject_typ:?}")
         };
@@ -1507,7 +1533,7 @@ impl<'d> Converter<'d> {
             scope,
         );
         let pattern: String = pattern_bits.into_iter().rev().collect();
-        verilog::CasePattern::PatternLit(verilog::PatternLit {
+        CasePattern::PatternLit(PatternLit {
             width: total_width,
             radix: Radix::Bin,
             pattern,
@@ -1526,7 +1552,7 @@ impl<'d> Converter<'d> {
     fn encode_pattern_bits(
         &self,
         pat_node: &AstNode,
-        subject_expr: &verilog::Expr,
+        subject_expr: &Expr,
         subject_typ: &Type,
         base: u16,
         pattern_bits: &mut Vec<char>,
@@ -1636,7 +1662,7 @@ impl<'d> Converter<'d> {
         &self,
         pat_node: &AstNode,
         subject_typ: &Type,
-    ) -> verilog::CasePattern {
+    ) -> CasePattern {
         let Type::Usual(typedef_sym, args) = subject_typ else {
             unreachable!("enumerant pattern subject must be an enum type, got {subject_typ:?}")
         };
@@ -1654,7 +1680,7 @@ impl<'d> Converter<'d> {
         if layout.max_payload > 0 {
             let tag_bin = format!("{:0>width$b}", value, width = layout.tag_width as usize);
             let question_marks = "?".repeat(layout.max_payload as usize);
-            verilog::CasePattern::PatternLit(verilog::PatternLit {
+            CasePattern::PatternLit(PatternLit {
                 width: layout.tag_width + layout.max_payload,
                 radix: Radix::Bin,
                 pattern: format!("{}{}", question_marks, tag_bin),
@@ -1662,7 +1688,7 @@ impl<'d> Converter<'d> {
         } else {
             let width = type_width(subject_typ, self.db);
             let pat_str = format!("{:0>width$b}", value, width = width as usize);
-            verilog::CasePattern::PatternLit(verilog::PatternLit { width, radix: Radix::Bin, pattern: pat_str })
+            CasePattern::PatternLit(PatternLit { width, radix: Radix::Bin, pattern: pat_str })
         }
     }
 
@@ -1682,7 +1708,7 @@ impl<'d> Converter<'d> {
         node: AstNode,
         typ: &Type,
         scheduler: &mut ExprScheduler,
-    ) -> verilog::Expr {
+    ) -> Expr {
         let Type::Usual(valid_sym, valid_args) = typ else {
             unreachable!("trycast expression must have a Usual (Valid[E]) type, got {typ:?}")
         };
@@ -1716,17 +1742,17 @@ impl<'d> Converter<'d> {
             }
             let required = tag_value & mask;
             let word_lit = |value: WordValue| {
-                verilog::Expr::WordLit(verilog::expr::WordLit {
+                Expr::WordLit(expr::WordLit {
                     value,
                     width: elem_width,
                     radix: Radix::Bin,
                 })
             };
-            terms.push(verilog::Expr::BinOp(verilog::expr::BinOp {
-                op: verilog::BinOp::Eq,
+            terms.push(Expr::BinOp(expr::BinOp {
+                op: BinOp::Eq,
                 width: 1,
-                lhs: Box::new(verilog::Expr::BinOp(verilog::expr::BinOp {
-                    op: verilog::BinOp::BitAnd,
+                lhs: Box::new(Expr::BinOp(expr::BinOp {
+                    op: BinOp::BitAnd,
                     width: elem_width,
                     lhs: Box::new(v.clone()),
                     rhs: Box::new(word_lit(mask)),
@@ -1736,13 +1762,13 @@ impl<'d> Converter<'d> {
         }
 
         let valid = match terms.len() {
-            0 => verilog::Expr::BitLit(verilog::expr::BitLit { value: false }),
+            0 => Expr::BitLit(expr::BitLit { value: false }),
             _ => {
                 let mut iter = terms.into_iter();
                 let mut acc = iter.next().unwrap();
                 for term in iter {
-                    acc = verilog::Expr::BinOp(verilog::expr::BinOp {
-                        op: verilog::BinOp::LogOr,
+                    acc = Expr::BinOp(expr::BinOp {
+                        op: BinOp::LogOr,
                         width: 1,
                         lhs: Box::new(acc),
                         rhs: Box::new(term),
@@ -1772,7 +1798,7 @@ impl<'d> Converter<'d> {
             panic!("trycast result type has no payload-less enumerant: {typ:?}");
         };
         let tag_lit = |value: WordValue| {
-            verilog::Expr::WordLit(verilog::expr::WordLit {
+            Expr::WordLit(expr::WordLit {
                 value,
                 width: layout.tag_width,
                 radix: Radix::Bin,
@@ -1782,21 +1808,21 @@ impl<'d> Converter<'d> {
         then_exprs.push(tag_lit(valid_tag));
         let mut else_exprs = Vec::new();
         if layout.max_payload > 0 {
-            else_exprs.push(verilog::Expr::Repeat(verilog::expr::Repeat {
+            else_exprs.push(Expr::Repeat(expr::Repeat {
                 count: Box::new(constant_index_expr(layout.max_payload)),
-                exprs: vec![verilog::Expr::BitLit(verilog::expr::BitLit { value: false })],
+                exprs: vec![Expr::BitLit(expr::BitLit { value: false })],
                 width: layout.max_payload,
             }));
         }
         else_exprs.push(tag_lit(invalid_tag));
 
-        verilog::Expr::If(verilog::expr::If {
+        Expr::If(expr::If {
             cond: Box::new(valid),
-            then_expr: Box::new(verilog::Expr::Concat(verilog::expr::Concat {
+            then_expr: Box::new(Expr::Concat(expr::Concat {
                 exprs: then_exprs,
                 width: total,
             })),
-            else_expr: Box::new(verilog::Expr::Concat(verilog::expr::Concat {
+            else_expr: Box::new(Expr::Concat(expr::Concat {
                 exprs: else_exprs,
                 width: total,
             })),
@@ -1816,7 +1842,7 @@ impl<'d> Converter<'d> {
         typing: &Arc<Typing>,
         db: &Db,
         scheduler: &mut ExprScheduler,
-    ) -> verilog::Expr {
+    ) -> Expr {
         let Type::Usual(typedef_sym, args) = typ else {
             unreachable!("ctor expression must have a typedef type, got {typ:?}")
         };
@@ -1824,7 +1850,7 @@ impl<'d> Converter<'d> {
         let layout = tagged_layout(db, *typedef_sym, args);
         let (tag_value, arg_widths) = layout.slot(ctor_symbol_id);
 
-        let tag_expr = verilog::Expr::WordLit(verilog::expr::WordLit {
+        let tag_expr = Expr::WordLit(expr::WordLit {
             value: tag_value,
             width: layout.tag_width,
             radix: Radix::Bin,
@@ -1857,7 +1883,7 @@ impl<'d> Converter<'d> {
         exprs.push(tag_expr);
 
         let total_width = layout.tag_width + layout.max_payload;
-        verilog::Expr::Concat(verilog::expr::Concat { exprs, width: total_width })
+        Expr::Concat(expr::Concat { exprs, width: total_width })
     }
 
     /// Convert an enumerant expression (`#Name`) into its packed
@@ -1869,7 +1895,7 @@ impl<'d> Converter<'d> {
         node: AstNode,
         typing: &Arc<Typing>,
         typ: &Type,
-    ) -> verilog::Expr {
+    ) -> Expr {
         let Type::Usual(typedef_sym, args) = typ else {
             unreachable!("{:?} type is {:?}", node.region(), typ)
         };
@@ -1879,16 +1905,16 @@ impl<'d> Converter<'d> {
 
         if layout.max_payload > 0 {
             let mut exprs = vec![padding_expr(layout.max_payload)];
-            exprs.push(verilog::Expr::WordLit(verilog::expr::WordLit {
+            exprs.push(Expr::WordLit(expr::WordLit {
                 value,
                 width: layout.tag_width,
                 radix: Radix::Bin,
             }));
             let total_width = layout.tag_width + layout.max_payload;
-            verilog::Expr::Concat(verilog::expr::Concat { exprs, width: total_width })
+            Expr::Concat(expr::Concat { exprs, width: total_width })
         } else {
             let width: Width = type_width(typ, self.db);
-            verilog::Expr::WordLit(verilog::expr::WordLit { value, width, radix: Radix::Dec })
+            Expr::WordLit(expr::WordLit { value, width, radix: Radix::Dec })
         }
     }
 
@@ -1899,7 +1925,7 @@ impl<'d> Converter<'d> {
         typ: &Type,
         db: &Db,
         scheduler: &mut ExprScheduler,
-    ) -> verilog::Expr {
+    ) -> Expr {
         let typing = self.typing_for(&node);
         match node.payload() {
             AstNodePayload::ExprTap => {
@@ -1913,7 +1939,7 @@ impl<'d> Converter<'d> {
                             .path_string(component_id)
                             .to_str_lossy()
                             .into_owned();
-                        verilog::Expr::Reference(verilog::expr::Reference {
+                        Expr::Reference(expr::Reference {
                             name: valid_verilog_name(&name),
                         })
                     }
@@ -1978,19 +2004,19 @@ impl<'d> Converter<'d> {
                         }
                     }
                 }
-                verilog::Expr::Reference(verilog::expr::Reference {
+                Expr::Reference(expr::Reference {
                     name: valid_verilog_name(&path_str),
                 })
             }
             AstNodePayload::ExprBitLit(expr_bit_lit) => {
-                verilog::Expr::BitLit(verilog::expr::BitLit { value: expr_bit_lit.literal })
+                Expr::BitLit(expr::BitLit { value: expr_bit_lit.literal })
             }
             AstNodePayload::ExprWordLit(expr_word_lit) => {
                 let literal = node.parsing.string(expr_word_lit.literal).to_str_lossy().into_owned();
                 let (value, lit_width) = parse_word_literal(&literal);
                 let width = lit_width
                     .unwrap_or_else(|| type_width(typ, self.db));
-                verilog::Expr::WordLit(verilog::expr::WordLit { value: value.into(), width, radix: Radix::Dec })
+                Expr::WordLit(expr::WordLit { value: value.into(), width, radix: Radix::Dec })
             }
             AstNodePayload::ExprBinOp(expr_bin_op) => {
                 let lhs = node.child(0);
@@ -2007,10 +2033,10 @@ impl<'d> Converter<'d> {
                         // result width: the extra MSB of `{1'b0, a} op
                         // {1'b0, b}` is the carry/borrow-out.
                         let op = match expr_bin_op.op {
-                            common::BinOp::AddCarry => verilog::BinOp::Add,
-                            _ => verilog::BinOp::Sub,
+                            common::BinOp::AddCarry => BinOp::Add,
+                            _ => BinOp::Sub,
                         };
-                        verilog::Expr::BinOp(verilog::expr::BinOp {
+                        Expr::BinOp(expr::BinOp {
                             op,
                             lhs: Box::new(zero_extend(
                                 lhs_expr,
@@ -2025,7 +2051,7 @@ impl<'d> Converter<'d> {
                             width,
                         })
                     }
-                    _ => verilog::Expr::BinOp(verilog::expr::BinOp {
+                    _ => Expr::BinOp(expr::BinOp {
                         op: convert_binop(expr_bin_op.op),
                         lhs: Box::new(lhs_expr),
                         rhs: Box::new(rhs_expr),
@@ -2036,7 +2062,7 @@ impl<'d> Converter<'d> {
             AstNodePayload::ExprUnOp(expr_un_op) => {
                 let child = node.child(0);
                 let child_type = self.node_type(package, &child).unwrap();
-                verilog::Expr::UnOp(verilog::expr::UnOp {
+                Expr::UnOp(expr::UnOp {
                     op: convert_unop(expr_un_op.op),
                     expr: Box::new(self.convert_expr(package, child, &child_type, self.db, scheduler)),
                     width: self.node_width(package, &node),
@@ -2049,7 +2075,7 @@ impl<'d> Converter<'d> {
             AstNodePayload::ExprIndex(expr_index) => {
                 let child = node.child(0);
                 let child_type = self.node_type(package, &child).unwrap();
-                verilog::Expr::Index(verilog::expr::Index {
+                Expr::Index(expr::Index {
                     subject: Box::new(self.convert_expr(package, child, &child_type, self.db, scheduler)),
                     index: Box::new(constant_index_expr(expr_index.index)),
                 })
@@ -2059,7 +2085,7 @@ impl<'d> Converter<'d> {
                 let index_expr = node.child(1);
                 let subject_type = self.node_type(package, &subject).unwrap();
                 let index_type = self.node_type(package, &index_expr).unwrap();
-                verilog::Expr::Index(verilog::expr::Index {
+                Expr::Index(expr::Index {
                     subject: Box::new(self.convert_expr(package, subject, &subject_type, self.db, scheduler)),
                     index: Box::new(self.convert_expr(package, index_expr, &index_type, self.db, scheduler)),
                 })
@@ -2067,7 +2093,7 @@ impl<'d> Converter<'d> {
             AstNodePayload::ExprIndexRange(expr_index_range) => {
                 let child = node.child(0);
                 let child_type = self.node_type(package, &child).unwrap();
-                verilog::Expr::IndexRange(verilog::expr::IndexRange {
+                Expr::IndexRange(expr::IndexRange {
                     subject: Box::new(self.convert_expr(package, child, &child_type, self.db, scheduler)),
                     index_hi: Box::new(constant_index_expr(expr_index_range.index_hi - 1)),
                     index_lo: Box::new(constant_index_expr(expr_index_range.index_lo)),
@@ -2078,11 +2104,11 @@ impl<'d> Converter<'d> {
             }
             AstNodePayload::ExprHole => {
                 let width = self.node_or_expected_width(package, &node, typ);
-                verilog::Expr::XLit(verilog::expr::XLit { width })
+                Expr::XLit(expr::XLit { width })
             }
             AstNodePayload::ExprDontcare => {
                 let width = self.node_or_expected_width(package, &node, typ);
-                verilog::Expr::XLit(verilog::expr::XLit { width })
+                Expr::XLit(expr::XLit { width })
             }
             AstNodePayload::ExprCtor(_ctor) => {
                 self.convert_ctor_expr(package, node, typ, &typing, db, scheduler)
@@ -2100,15 +2126,15 @@ impl<'d> Converter<'d> {
                         let arg_expr = self.convert_expr(package, arg, &arg_type, self.db, scheduler);
                         match primitive {
                             Primitive::Any => {
-                                verilog::Expr::UnOp(verilog::expr::UnOp {
-                                    op: verilog::UnOp::RedOr,
+                                Expr::UnOp(expr::UnOp {
+                                    op: UnOp::RedOr,
                                     expr: Box::new(arg_expr),
                                     width: 1,
                                 })
                             }
                             Primitive::All => {
-                                verilog::Expr::UnOp(verilog::expr::UnOp {
-                                    op: verilog::UnOp::RedAnd,
+                                Expr::UnOp(expr::UnOp {
+                                    op: UnOp::RedAnd,
                                     expr: Box::new(arg_expr),
                                     width: 1,
                                 })
@@ -2130,7 +2156,7 @@ impl<'d> Converter<'d> {
                                     let child_type = self.node_type(package, &child).unwrap();
                                     exprs.push(self.convert_expr(package, child, &child_type, self.db, scheduler));
                                 }
-                                verilog::Expr::Concat(verilog::expr::Concat { exprs, width })
+                                Expr::Concat(expr::Concat { exprs, width })
                             }
                             Primitive::Mux => {
                                 // mux(cond, a, b) -> cond ? a : b
@@ -2143,7 +2169,7 @@ impl<'d> Converter<'d> {
                                 let cond_expr = self.convert_expr(package, cond_node, &cond_type, self.db, scheduler);
                                 let a_expr = self.convert_expr(package, a_node, &a_type, self.db, scheduler);
                                 let b_expr = self.convert_expr(package, b_node, &b_type, self.db, scheduler);
-                                verilog::Expr::If(verilog::expr::If {
+                                Expr::If(expr::If {
                                     cond: Box::new(cond_expr),
                                     then_expr: Box::new(a_expr),
                                     else_expr: Box::new(b_expr),
@@ -2169,7 +2195,7 @@ impl<'d> Converter<'d> {
                 // An `always @(*)` casez over a constant subject has no
                 // sensitivities and would never trigger in Icarus.
                 if let Some(subject_bits) = const_bits_of_expr(&subject_expr) {
-                    let mut winner: Option<verilog::Expr> = None;
+                    let mut winner: Option<Expr> = None;
                     let mut idx = 1;
                     while idx < children.len() && winner.is_none() {
                         let (pat, body) = if children[idx].is_pat() {
@@ -2185,7 +2211,7 @@ impl<'d> Converter<'d> {
 
                         let mut bound_keys: Vec<String> = vec![];
                         let pattern = match pat.as_ref().map(|p| p.payload()) {
-                            None => { verilog::CasePattern::Default }
+                            None => { CasePattern::Default }
                             Some(AstNodePayload::PatEnumerant(_)) => {
                                 let pat = pat.unwrap();
                                 self.build_enumerant_case_pattern(&pat, &subject_typ)
@@ -2200,11 +2226,11 @@ impl<'d> Converter<'d> {
                                 let (value, _lit_width) = parse_word_literal(&literal);
                                 let width = type_width(&subject_typ, db);
                                 let pat_str = format!("{:0>width$b}", value, width = width as usize);
-                                verilog::CasePattern::PatternLit(verilog::PatternLit { width, radix: Radix::Bin, pattern: pat_str })
+                                CasePattern::PatternLit(PatternLit { width, radix: Radix::Bin, pattern: pat_str })
                             }
                             Some(AstNodePayload::PatBitLit(pat_bit_lit)) => {
                                 let pat_str = if pat_bit_lit.literal { "1".to_string() } else { "0".to_string() };
-                                verilog::CasePattern::PatternLit(verilog::PatternLit { width: 1, radix: Radix::Bin, pattern: pat_str })
+                                CasePattern::PatternLit(PatternLit { width: 1, radix: Radix::Bin, pattern: pat_str })
                             }
                             _ => unreachable!("expected pattern node"),
                         };
@@ -2218,16 +2244,16 @@ impl<'d> Converter<'d> {
                         }
                     }
                     let selected = winner
-                        .unwrap_or_else(|| verilog::Expr::XLit(verilog::expr::XLit { width: result_width }));
-                    scheduler.push(verilog::Element::Wire(verilog::Wire {
+                        .unwrap_or_else(|| Expr::XLit(expr::XLit { width: result_width }));
+                    scheduler.push(Element::Wire(Wire {
                         name: temp_name.clone(),
                         width: result_width,
                         expr: Some(selected),
                     }));
-                    return verilog::Expr::Reference(verilog::expr::Reference { name: temp_name });
+                    return Expr::Reference(expr::Reference { name: temp_name });
                 }
 
-                let mut case_items: Vec<verilog::CaseItem> = vec![];
+                let mut case_items: Vec<CaseItem> = vec![];
                 let mut has_else = false;
                 let mut idx = 1;
                 while idx < children.len() {
@@ -2244,7 +2270,7 @@ impl<'d> Converter<'d> {
 
                     let mut bound_keys: Vec<String> = vec![];
                     let pattern = match pat.as_ref().map(|p| p.payload()) {
-                        None => { has_else = true; verilog::CasePattern::Default },
+                        None => { has_else = true; CasePattern::Default },
                         Some(AstNodePayload::PatEnumerant(_)) => {
                             let pat = pat.unwrap();
                             self.build_enumerant_case_pattern(&pat, &subject_typ)
@@ -2259,11 +2285,11 @@ impl<'d> Converter<'d> {
                             let (value, _lit_width) = parse_word_literal(&literal);
                             let width = type_width(&subject_typ, db);
                             let pat_str = format!("{:0>width$b}", value, width = width as usize);
-                            verilog::CasePattern::PatternLit(verilog::PatternLit { width, radix: Radix::Bin, pattern: pat_str })
+                            CasePattern::PatternLit(PatternLit { width, radix: Radix::Bin, pattern: pat_str })
                         }
                         Some(AstNodePayload::PatBitLit(pat_bit_lit)) => {
                             let pat_str = if pat_bit_lit.literal { "1".to_string() } else { "0".to_string() };
-                            verilog::CasePattern::PatternLit(verilog::PatternLit { width: 1, radix: Radix::Bin, pattern: pat_str })
+                            CasePattern::PatternLit(PatternLit { width: 1, radix: Radix::Bin, pattern: pat_str })
                         }
                         _ => unreachable!("expected pattern node"),
                     };
@@ -2271,9 +2297,9 @@ impl<'d> Converter<'d> {
                     let body_expr = self.convert_expr(package, body, typ, db, scheduler);
                     // Remove pattern-variable substitutions
                     scheduler.remove_bound_keys(&bound_keys);
-                    case_items.push(verilog::CaseItem {
+                    case_items.push(CaseItem {
                         pattern,
-                        stmts: vec![verilog::Stmt::AssignBlocking(verilog::AssignBlocking {
+                        stmts: vec![Stmt::AssignBlocking(AssignBlocking {
                             name: temp_name.clone(),
                             expr: body_expr,
                         })],
@@ -2281,34 +2307,34 @@ impl<'d> Converter<'d> {
                 }
                 // Default case: drive X — only when the match has no `else` arm of its own.
                 if !has_else {
-                    case_items.push(verilog::CaseItem {
-                        pattern: verilog::CasePattern::Default,
-                        stmts: vec![verilog::Stmt::AssignBlocking(verilog::AssignBlocking {
+                    case_items.push(CaseItem {
+                        pattern: CasePattern::Default,
+                        stmts: vec![Stmt::AssignBlocking(AssignBlocking {
                             name: temp_name.clone(),
-                            expr: verilog::Expr::XLit(verilog::expr::XLit { width: result_width }),
+                            expr: Expr::XLit(expr::XLit { width: result_width }),
                         })],
                     });
                 }
                 // Schedule: always push the temp reg; in a sequential context, inline the casez
                 // into the parent always block instead of emitting a separate always @(*).
-                scheduler.push(verilog::Element::Reg(verilog::Reg {
+                scheduler.push(Element::Reg(Reg {
                     name: temp_name.clone(),
                     width: result_width,
                     expr: None,
                 }));
-                let casez_stmt = verilog::Stmt::CaseZ(verilog::CaseZ {
+                let casez_stmt = Stmt::CaseZ(CaseZ {
                     subject: subject_expr,
                     items: case_items,
                 });
                 if scheduler.in_sequential {
                     scheduler.sequential_stmts.push(casez_stmt);
                 } else {
-                    scheduler.push(verilog::Element::Always(verilog::Always {
+                    scheduler.push(Element::Always(Always {
                         clock: None,
                         stmts: vec![casez_stmt],
                     }));
                 }
-                verilog::Expr::Reference(verilog::expr::Reference { name: temp_name })
+                Expr::Reference(expr::Reference { name: temp_name })
             }
             AstNodePayload::ExprStruct => {
                 // Get the struct type to determine field order
@@ -2322,7 +2348,7 @@ impl<'d> Converter<'d> {
                 // Build a map from field name to expression value
                 use std::collections::HashMap;
                 use bstr::ByteSlice;
-                let mut field_exprs: HashMap<String, verilog::Expr> = HashMap::new();
+                let mut field_exprs: HashMap<String, Expr> = HashMap::new();
                 let parsing = self.db.get_parsing(package);
 
                 for assign_node in node.children() {
@@ -2364,7 +2390,7 @@ impl<'d> Converter<'d> {
                         let field_width = field.typ.as_ref()
                             .map(|t| type_width(t, self.db))
                             .unwrap_or(0);
-                        packed_exprs.push(verilog::Expr::WordLit(verilog::expr::WordLit {
+                        packed_exprs.push(Expr::WordLit(expr::WordLit {
                             value: 0,
                             width: field_width,
                             radix: Radix::Dec,
@@ -2373,7 +2399,7 @@ impl<'d> Converter<'d> {
                 }
 
                 let total_width = type_width(typ, self.db);
-                verilog::Expr::Concat(verilog::expr::Concat {
+                Expr::Concat(expr::Concat {
                     exprs: packed_exprs,
                     width: total_width,
                 })
@@ -2428,7 +2454,7 @@ impl<'d> Converter<'d> {
                 // Extract the field using bit slicing
                 if field_width == 0 {
                     // Zero-width field (shouldn't happen in practice)
-                    verilog::Expr::WordLit(verilog::expr::WordLit {
+                    Expr::WordLit(expr::WordLit {
                         value: 0,
                         width: 0,
                         radix: Radix::Dec,
@@ -2440,14 +2466,14 @@ impl<'d> Converter<'d> {
                     // Extract bits [bit_offset + field_width - 1 : bit_offset]
                     let hi = bit_offset + field_width - 1;
                     let lo = bit_offset;
-                    verilog::Expr::IndexRange(verilog::expr::IndexRange {
+                    Expr::IndexRange(expr::IndexRange {
                         subject: Box::new(subject_expr),
-                        index_hi: Box::new(verilog::Expr::WordLit(verilog::expr::WordLit {
+                        index_hi: Box::new(Expr::WordLit(expr::WordLit {
                             value: hi as WordValue,
                             width: 32,
                             radix: Radix::Dec,
                         })),
-                        index_lo: Box::new(verilog::Expr::WordLit(verilog::expr::WordLit {
+                        index_lo: Box::new(Expr::WordLit(expr::WordLit {
                             value: lo as WordValue,
                             width: 32,
                             radix: Radix::Dec,
@@ -2481,15 +2507,15 @@ impl<'d> Converter<'d> {
         children: &[AstNode],
         typ: &Type,
         scheduler: &mut ExprScheduler,
-    ) -> verilog::Expr {
+    ) -> Expr {
         // Children are encoded by the parser as flat sequences:
         //   when arm  => 2 children (guard, body)
         //   else arm  => 1 child  (body)
         // We process in pairs for when arms; a single remaining child is the else body.
         //
         // Build a right-associative ternary chain
-        let mut clauses: Vec<(verilog::Expr, verilog::Expr)> = vec![];
-        let mut else_expr: Option<verilog::Expr> = None;
+        let mut clauses: Vec<(Expr, Expr)> = vec![];
+        let mut else_expr: Option<Expr> = None;
 
         // Process children in pairs: [guard, body, guard, body, ..., else_body?]
         let mut idx = 0;
@@ -2545,10 +2571,10 @@ impl<'d> Converter<'d> {
         // Build right-associative ternary chain.
         // When there is no else arm, emit X-bits (consistent with convert_driver_when_to_expr).
         let result = else_expr.unwrap_or_else(|| {
-            verilog::Expr::XLit(verilog::expr::XLit { width: type_width(typ, self.db) })
+            Expr::XLit(expr::XLit { width: type_width(typ, self.db) })
         });
         clauses.into_iter().rev().fold(result, |acc, (guard_expr, body_expr)| {
-            verilog::Expr::If(verilog::expr::If {
+            Expr::If(expr::If {
                 cond: Box::new(guard_expr),
                 then_expr: Box::new(body_expr),
                 else_expr: Box::new(acc),
@@ -2557,7 +2583,7 @@ impl<'d> Converter<'d> {
         })
     }
 
-    fn convert_zext(&self, package: PackageId, node: AstNode, typ: &Type, scheduler: &mut ExprScheduler) -> verilog::Expr {
+    fn convert_zext(&self, package: PackageId, node: AstNode, typ: &Type, scheduler: &mut ExprScheduler) -> Expr {
         // child(0) is function name, child(1) is the argument
         let inner = node.child(1);
         let inner_type = self.node_type(package, &inner).unwrap();
@@ -2568,9 +2594,9 @@ impl<'d> Converter<'d> {
         if extend_by == 0 {
             return self.convert_expr(package, inner, &inner_type, self.db, scheduler);
         }
-        verilog::Expr::Concat(verilog::expr::Concat {
+        Expr::Concat(expr::Concat {
             exprs: vec![
-                verilog::Expr::Repeat(verilog::expr::Repeat {
+                Expr::Repeat(expr::Repeat {
                     count: Box::new(constant_index_expr(extend_by)),
                     exprs: vec![constant_word_expr(1, 0)],
                     width: extend_by,
@@ -2581,7 +2607,7 @@ impl<'d> Converter<'d> {
         })
     }
 
-    fn convert_trunc(&self, package: PackageId, node: AstNode, typ: &Type, scheduler: &mut ExprScheduler) -> verilog::Expr {
+    fn convert_trunc(&self, package: PackageId, node: AstNode, typ: &Type, scheduler: &mut ExprScheduler) -> Expr {
         // child(0) is function name, child(1) is the argument
         let inner = node.child(1);
         let inner_type = self.node_type(package, &inner).unwrap();
@@ -2591,14 +2617,14 @@ impl<'d> Converter<'d> {
             return self.convert_expr(package, inner, &inner_type, self.db, scheduler);
         }
         // Truncate: take the lower `target_width` bits of the source.
-        verilog::Expr::IndexRange(verilog::expr::IndexRange {
+        Expr::IndexRange(expr::IndexRange {
             subject: Box::new(self.convert_expr(package, inner, &inner_type, self.db, scheduler)),
             index_hi: Box::new(constant_index_expr(target_width - 1)),
             index_lo: Box::new(constant_index_expr(0)),
         })
     }
 
-    fn convert_sext(&self, package: PackageId, node: AstNode, typ: &Type, scheduler: &mut ExprScheduler) -> verilog::Expr {
+    fn convert_sext(&self, package: PackageId, node: AstNode, typ: &Type, scheduler: &mut ExprScheduler) -> Expr {
         // child(0) is function name, child(1) is the argument
         let inner = node.child(1);
         let inner_type = self.node_type(package, &inner).unwrap();
@@ -2612,14 +2638,14 @@ impl<'d> Converter<'d> {
         let fill = if source_width == 1 {
             self.convert_expr(package, inner.clone(), &inner_type, self.db, scheduler)
         } else {
-            verilog::Expr::Index(verilog::expr::Index {
+            Expr::Index(expr::Index {
                 subject: Box::new(self.convert_expr(package, inner.clone(), &inner_type, self.db, scheduler)),
                 index: Box::new(constant_index_expr(source_width - 1)),
             })
         };
-        verilog::Expr::Concat(verilog::expr::Concat {
+        Expr::Concat(expr::Concat {
             exprs: vec![
-                verilog::Expr::Repeat(verilog::expr::Repeat {
+                Expr::Repeat(expr::Repeat {
                     count: Box::new(constant_index_expr(extend_by)),
                     exprs: vec![fill],
                     width: extend_by,
@@ -2630,7 +2656,7 @@ impl<'d> Converter<'d> {
         })
     }
 
-    fn convert_asclock(&self, package: PackageId, node: AstNode, _typ: &Type, scheduler: &mut ExprScheduler) -> verilog::Expr {
+    fn convert_asclock(&self, package: PackageId, node: AstNode, _typ: &Type, scheduler: &mut ExprScheduler) -> Expr {
         let inner = node.child(1);
         let inner_type = self.node_type(package, &inner).unwrap();
         self.convert_expr(package, inner, &inner_type, self.db, scheduler)
@@ -2678,7 +2704,7 @@ fn collect_bidirectional_assigns<'a>(
     db: &Db,
     element_analysis: &ElementAnalysis,
     it_context: Option<&bstr::BStr>,
-    elements: &mut Vec<verilog::Element>,
+    elements: &mut Vec<Element>,
 ) {
     use crate::common::Flow;
     for stmt in stmts {
@@ -2716,7 +2742,7 @@ fn collect_bidirectional_assigns<'a>(
                             .and_then(|element| element.typ())
                             .map(|t| type_width(t, db))
                             .unwrap_or(1);
-                        elements.push(verilog::Element::Tran(verilog::Tran {
+                        elements.push(Element::Tran(Tran {
                             a: valid_verilog_name(&element_analysis.path_string(lhs_id).to_str_lossy()),
                             b: valid_verilog_name(&element_analysis.path_string(rhs_id).to_str_lossy()),
                             width,
@@ -2752,9 +2778,9 @@ fn collect_bidirectional_assigns<'a>(
                             ),
                             _ => continue,
                         };
-                    elements.push(verilog::Element::Assign(verilog::Assign {
+                    elements.push(Element::Assign(Assign {
                         name: valid_verilog_name(&target_path),
-                        expr: verilog::Expr::Reference(verilog::expr::Reference {
+                        expr: Expr::Reference(expr::Reference {
                             name: valid_verilog_name(&source_path),
                         }),
                         strength: crate::common::Strength::Strong,
@@ -3033,18 +3059,18 @@ fn render_ofness_path(ofness_node: AstNode, db: &Db, package: PackageId, symbolt
     format!("{module_package}::{module_name}")
 }
 
-fn constant_word_expr(width: Width, value: WordValue) -> verilog::Expr {
-    verilog::Expr::WordLit(verilog::expr::WordLit { value, width, radix: Radix::Dec })
+fn constant_word_expr(width: Width, value: WordValue) -> Expr {
+    Expr::WordLit(expr::WordLit { value, width, radix: Radix::Dec })
 }
 
-fn constant_index_expr(index: Width) -> verilog::Expr {
+fn constant_index_expr(index: Width) -> Expr {
     constant_word_expr(32, u64::from(index))
 }
 
 /// A bit-slice `[lo + w - 1 : lo]` of `subject` — the Verilog form of
 /// a bound pattern variable's slice of the match subject.
-fn slice_expr(subject: &verilog::Expr, lo: u16, w: u16) -> verilog::Expr {
-    verilog::Expr::IndexRange(verilog::expr::IndexRange {
+fn slice_expr(subject: &Expr, lo: u16, w: u16) -> Expr {
+    Expr::IndexRange(expr::IndexRange {
         subject: Box::new(subject.clone()),
         index_hi: Box::new(constant_index_expr(lo + w - 1)),
         index_lo: Box::new(constant_index_expr(lo)),
@@ -3053,24 +3079,24 @@ fn slice_expr(subject: &verilog::Expr, lo: u16, w: u16) -> verilog::Expr {
 
 /// Evaluate a Verilog IR expression to a constant bit string (MSB-first),
 /// or `None` if it is not a compile-time constant (or contains x/z bits).
-fn const_bits_of_expr(expr: &verilog::Expr) -> Option<String> {
+fn const_bits_of_expr(expr: &Expr) -> Option<String> {
     match expr {
-        verilog::Expr::WordLit(word_lit) => {
+        Expr::WordLit(word_lit) => {
             let mask = if word_lit.width >= 64 { u64::MAX } else { (1u64 << word_lit.width) - 1 };
             let value = word_lit.value & mask;
             Some(format!("{:0>width$b}", value, width = word_lit.width as usize))
         }
-        verilog::Expr::BitLit(bit_lit) => {
+        Expr::BitLit(bit_lit) => {
             Some(if bit_lit.value { "1".to_string() } else { "0".to_string() })
         }
-        verilog::Expr::Concat(concat) => {
+        Expr::Concat(concat) => {
             let mut bits = String::new();
             for e in &concat.exprs {
                 bits.push_str(&const_bits_of_expr(e)?);
             }
             Some(bits)
         }
-        verilog::Expr::Repeat(repeat) => {
+        Expr::Repeat(repeat) => {
             let count_bits = const_bits_of_expr(&repeat.count)?;
             let count = u32::from_str_radix(&count_bits, 2).ok()? as usize;
             let mut base = String::new();
@@ -3079,7 +3105,7 @@ fn const_bits_of_expr(expr: &verilog::Expr) -> Option<String> {
             }
             Some(base.repeat(count))
         }
-        verilog::Expr::IndexRange(index_range) => {
+        Expr::IndexRange(index_range) => {
             let subject_bits = const_bits_of_expr(&index_range.subject)?;
             let width = subject_bits.len();
             let hi = parse_index_expr(&index_range.index_hi)? as usize;
@@ -3092,7 +3118,7 @@ fn const_bits_of_expr(expr: &verilog::Expr) -> Option<String> {
             let end = width - 1 - lo;
             Some(subject_bits[start..=end].to_string())
         }
-        verilog::Expr::Index(index) => {
+        Expr::Index(index) => {
             let subject_bits = const_bits_of_expr(&index.subject)?;
             let width = subject_bits.len();
             let idx = parse_index_expr(&index.index)? as usize;
@@ -3106,9 +3132,9 @@ fn const_bits_of_expr(expr: &verilog::Expr) -> Option<String> {
 }
 
 /// Parse a constant index expression (a `WordLit`).
-fn parse_index_expr(expr: &verilog::Expr) -> Option<WordValue> {
+fn parse_index_expr(expr: &Expr) -> Option<WordValue> {
     match expr {
-        verilog::Expr::WordLit(word_lit) => Some(word_lit.value),
+        Expr::WordLit(word_lit) => Some(word_lit.value),
         _ => None,
     }
 }
@@ -3116,10 +3142,10 @@ fn parse_index_expr(expr: &verilog::Expr) -> Option<WordValue> {
 /// Statically check whether a `casez` pattern matches a constant subject
 /// bit string.  `?` wildcards match anything; the subject zero-extends on
 /// the left when the pattern is wider than the subject.
-fn case_pattern_matches(pattern: &verilog::CasePattern, subject_bits: &str) -> bool {
+fn case_pattern_matches(pattern: &CasePattern, subject_bits: &str) -> bool {
     match pattern {
-        verilog::CasePattern::Default => true,
-        verilog::CasePattern::PatternLit(pattern_lit) => {
+        CasePattern::Default => true,
+        CasePattern::PatternLit(pattern_lit) => {
             // LSB-aligned comparison.
             let pattern_bits = &pattern_lit.pattern;
             for (i, pc) in pattern_bits.chars().rev().enumerate() {
@@ -3133,18 +3159,18 @@ fn case_pattern_matches(pattern: &verilog::CasePattern, subject_bits: &str) -> b
             }
             true
         }
-        verilog::CasePattern::Expr(_) => false,
+        CasePattern::Expr(_) => false,
     }
 }
 
 /// Zero-extend `expr` from `from` bits to `to` bits with a
 /// `{1'b0, expr}`-style concatenation.  If no extension is needed,
 /// the expression is returned unchanged.
-fn zero_extend(expr: verilog::Expr, from: Width, to: Width) -> verilog::Expr {
+fn zero_extend(expr: Expr, from: Width, to: Width) -> Expr {
     if from < to {
-        verilog::Expr::Concat(verilog::expr::Concat {
+        Expr::Concat(expr::Concat {
             exprs: vec![
-                verilog::Expr::WordLit(verilog::expr::WordLit {
+                Expr::WordLit(expr::WordLit {
                     value: 0,
                     width: to - from,
                     radix: Radix::Dec,
@@ -3161,40 +3187,40 @@ fn zero_extend(expr: verilog::Expr, from: Width, to: Width) -> verilog::Expr {
 /// The expression filling `width` bits of unused payload above a ctor's
 /// arguments.  `PADDING_FILL` controls the value: "x" (don't-care),
 /// "z" (high-impedance), "0" (zeros), "1" (ones).
-fn padding_expr(width: Width) -> verilog::Expr {
+fn padding_expr(width: Width) -> Expr {
     match PADDING_FILL {
-        "x" => verilog::Expr::XLit(verilog::expr::XLit { width }),
-        "z" => verilog::Expr::ZLit(verilog::expr::ZLit { width }),
-        "0" => verilog::Expr::Repeat(verilog::expr::Repeat {
+        "x" => Expr::XLit(expr::XLit { width }),
+        "z" => Expr::ZLit(expr::ZLit { width }),
+        "0" => Expr::Repeat(expr::Repeat {
             count: Box::new(constant_index_expr(width)),
-            exprs: vec![verilog::Expr::BitLit(verilog::expr::BitLit { value: false })],
+            exprs: vec![Expr::BitLit(expr::BitLit { value: false })],
             width,
         }),
-        "1" => verilog::Expr::Repeat(verilog::expr::Repeat {
+        "1" => Expr::Repeat(expr::Repeat {
             count: Box::new(constant_index_expr(width)),
-            exprs: vec![verilog::Expr::BitLit(verilog::expr::BitLit { value: true })],
+            exprs: vec![Expr::BitLit(expr::BitLit { value: true })],
             width,
         }),
         _ => unreachable!("PADDING_FILL must be one of: \"x\", \"z\", \"0\", \"1\""),
     }
 }
 
-fn convert_binop(op: common::BinOp) -> verilog::BinOp {
+fn convert_binop(op: common::BinOp) -> BinOp {
     match op {
-        common::BinOp::Lt => verilog::BinOp::Lt,
-        common::BinOp::Lte => verilog::BinOp::Lte,
-        common::BinOp::Gt => verilog::BinOp::Gt,
-        common::BinOp::Gte => verilog::BinOp::Gte,
-        common::BinOp::Eq => verilog::BinOp::Eq,
-        common::BinOp::Neq => verilog::BinOp::Ne,
-        common::BinOp::Add => verilog::BinOp::Add,
-        common::BinOp::Sub => verilog::BinOp::Sub,
-        common::BinOp::And => verilog::BinOp::BitAnd,
-        common::BinOp::Or => verilog::BinOp::BitOr,
-        common::BinOp::Xor => verilog::BinOp::BitXor,
-        common::BinOp::LogicalAnd => verilog::BinOp::BitAnd,
-        common::BinOp::LogicalOr => verilog::BinOp::BitOr,
-        common::BinOp::LogicalXor => verilog::BinOp::BitXor,
+        common::BinOp::Lt => BinOp::Lt,
+        common::BinOp::Lte => BinOp::Lte,
+        common::BinOp::Gt => BinOp::Gt,
+        common::BinOp::Gte => BinOp::Gte,
+        common::BinOp::Eq => BinOp::Eq,
+        common::BinOp::Neq => BinOp::Ne,
+        common::BinOp::Add => BinOp::Add,
+        common::BinOp::Sub => BinOp::Sub,
+        common::BinOp::And => BinOp::BitAnd,
+        common::BinOp::Or => BinOp::BitOr,
+        common::BinOp::Xor => BinOp::BitXor,
+        common::BinOp::LogicalAnd => BinOp::BitAnd,
+        common::BinOp::LogicalOr => BinOp::BitOr,
+        common::BinOp::LogicalXor => BinOp::BitXor,
         // Carry/borrow ops are handled by the caller, which zero-extends
         // the operands and emits a plain Verilog `+` / `-`.
         common::BinOp::AddCarry | common::BinOp::SubBorrow => {
@@ -3203,11 +3229,11 @@ fn convert_binop(op: common::BinOp) -> verilog::BinOp {
     }
 }
 
-fn convert_unop(op: common::UnOp) -> verilog::UnOp {
+fn convert_unop(op: common::UnOp) -> UnOp {
     match op {
-        common::UnOp::Neg => verilog::UnOp::Neg,
-        common::UnOp::Inv => verilog::UnOp::BitNot,
-        common::UnOp::Not => verilog::UnOp::LogNot,
+        common::UnOp::Neg => UnOp::Neg,
+        common::UnOp::Inv => UnOp::BitNot,
+        common::UnOp::Not => UnOp::LogNot,
     }
 }
 
@@ -3226,13 +3252,13 @@ fn collect_ast_holes(node: AstNode<'_>, db: &crate::db::Db) -> Vec<String> {
 }
 
 #[cfg(test)]
-mod tests {
+mod conversion_tests {
     use bstr::BString;
 
     use crate::common::source::Source;
     use crate::db::Db;
     use crate::package::PackageTable;
-    use crate::verilog::Element;
+    use super::Element;
 
     fn db_from_pairs(files: &[(&str, String)]) -> Db {
         let mut db = Db::new();
@@ -3297,5 +3323,27 @@ pub mod Top {
         // ext mod carries the cell name with `is_ext` set.
         let ice40_file = verilog.files.iter().find(|f| f.name == "ice40.sv").unwrap();
         assert!(ice40_file.modules.iter().any(|m| m.is_ext && m.name == "SB_RAM40_4K"));
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Backend
+// ---------------------------------------------------------------------------
+
+/// The Verilog backend: converts the checked `Db` to a Verilog AST
+/// with [`convert_db_to_verilog`], then writes one file per package
+/// under `builddir`.
+pub struct VerilogBackend;
+
+impl Backend for VerilogBackend {
+    fn name(&self) -> &'static str {
+        "verilog"
+    }
+
+    fn emit(&self, db: &Db, builddir: &std::path::Path) -> Result<(), String> {
+        let verilog = convert_db_to_verilog(db);
+        verilog
+            .write_in_dir(builddir)
+            .map_err(|error| format!("writing Verilog: {error}"))
     }
 }

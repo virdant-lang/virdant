@@ -1,225 +1,39 @@
-//! The Verilog intermediate representation and emitter: defines
-//! `Verilog`/`Module`/`Element`/`Expr` types, a normalization pass that
-//! lifts sub-expressions into temp wires for iverilog compatibility,
-//! pretty-printing to files or stdout, and Verilog-identifier
-//! validation/escaping.
+//! The Verilog pretty-printer: a `Writer` (indent-aware output),
+//! the `write` methods for every AST type, the `write_in_dir`/
+//! `write_to_stdout` entry points, and the `Normalizer` pass that
+//! lifts sub-expressions into temp wires for iverilog
+//! compatibility.
 
-pub mod expr;
-mod stmt;
-pub mod conversion;
-mod macros;
+use std::io::Write;
 
-#[cfg(test)]
-mod tests;
+use indexmap::IndexSet;
 
 use crate::common::{PortDir, Radix, Strength, Width};
 
-use self::macros::{verilog_write, verilog_writeln};
-pub use self::stmt::{Assert, AssignBlocking, AssignNonBlocking, Display, If, Stmt,
-    Case, CaseZ, CaseItem, CasePattern, PatternLit};
-
-use indexmap::IndexSet;
-use std::io::Write;
+use super::ast::{
+    Assign, Always, BinOp, Element, Expr, Initial, Memory, MemoryInit, Module, Port, PortKind,
+    Reg, Submodule, Tran, UnOp, Verilog, VerilogFile, Wire,
+};
+use super::expr;
+use super::macros::{verilog_write, verilog_writeln};
+use super::names::valid_verilog_name;
+use super::stmt;
+use super::stmt::Stmt;
 
 const DIR_WIDTH: usize = 6;
 const KIND_WIDTH: usize = 4;
 const WIDTH_WIDTH: usize = 10;
 
-#[derive(Debug)]
-pub enum PortKind {
-    Wire,
-    Reg,
-}
-
-#[derive(Debug)]
-pub struct Verilog {
-    pub files: Vec<VerilogFile>,
-}
-
-#[derive(Debug)]
-pub struct VerilogFile {
-    pub name: String,
-    pub modules: Vec<Module>,
-}
-
-#[derive(Debug)]
-pub struct Module {
-    pub name: String,
-    pub is_ext: bool,
-    pub ports: Vec<Port>,
-    pub elements: Vec<Element>,
-    /// A human-readable comment naming where this module came from,
-    /// emitted as a `//` line above the declaration.  Used by the
-    /// monomorphized modules of generic mod defs, whose mangled names
-    /// alone are not readable.
-    pub origin: Option<String>,
-}
-
-#[derive(Debug)]
-pub struct Port {
-    pub name: String,
-    pub kind: PortKind,
-    pub dir: PortDir,
-    pub width: Width,
-}
-
-#[derive(Debug)]
-pub enum Element {
-    Wire(Wire),
-    Reg(Reg),
-    Memory(Memory),
-    Assign(Assign),
-    Always(Always),
-    Initial(Initial),
-    Submodule(Submodule),
-    Tran(Tran),
-}
-
-#[derive(Debug)]
-pub struct Wire {
-    pub name: String,
-    pub width: Width,
-    pub expr: Option<Expr>,
-}
-
-#[derive(Debug)]
-pub struct Reg {
-    pub name: String,
-    pub width: Width,
-    pub expr: Option<Expr>,
-}
-
-/// A behavioral memory: `reg [width-1:0] name [0:depth-1];`
-/// Writes live in an `Always` element's indexed
-/// nonblocking assignments; reads are ordinary `Index` expressions
-/// over the memory name; `init` emits the image initialization.
-#[derive(Debug)]
-pub struct Memory {
-    pub name: String,
-    /// Element width (`n` in `Word[n]`).
-    pub width: Width,
-    /// Number of words (a power of two).
-    pub depth: u32,
-    pub init: Option<MemoryInit>,
-    /// The `@memory_style` mapping intent, lowered to a
-    /// `(* ram_style = ... *)` attribute on the declaration (Yosys's
-    /// `memory_libmap` reads it to steer block-RAM-vs-flip-flop
-    /// mapping).  `None` when the memory carries no `@memory_style`
-    /// annotation: the attribute is omitted and Yosys decides.
-    pub memory_style: Option<crate::analysis::annotations::MemoryStyle>,
-}
-
-/// How a memory's contents are initialized at simulation start.
-#[derive(Debug)]
-pub enum MemoryInit {
-    /// A text hex file, one word per line: emitted as
-    /// `$readmemh("<file>", name);` in an initial block.  The path is
-    /// resolved (absolute) at conversion time; a file shorter than
-    /// the depth leaves the remaining words at their simulation
-    /// initial values.
-    Readmemh { file: String },
-}
-
-#[derive(Debug)]
-pub struct Assign {
-    pub name: String,
-    pub expr: Expr,
-    pub strength: Strength,
-}
-
-#[derive(Debug)]
-pub struct Tran {
-    pub a: String,
-    pub b: String,
-    pub width: Width,
-}
-
-#[derive(Debug)]
-pub struct Always {
-    pub clock: Option<Expr>,
-    pub stmts: Vec<Stmt>,
-}
-
-#[derive(Debug)]
-pub struct Initial {
-    pub stmts: Vec<Stmt>,
-}
-
-#[derive(Debug)]
-pub struct Submodule {
-    pub name: String,
-    pub submodule_name: String,
-    pub ports: Vec<String>,
-    pub parameters: Vec<(String, String)>,
-}
-
-#[derive(Debug, Clone)]
-pub enum Expr {
-    Reference(expr::Reference),
-    BinOp(expr::BinOp),
-    UnOp(expr::UnOp),
-    BitLit(expr::BitLit),
-    WordLit(expr::WordLit),
-    StrLit(expr::StrLit),
-    If(expr::If),
-    Concat(expr::Concat),
-    Repeat(expr::Repeat),
-    Index(expr::Index),
-    IndexRange(expr::IndexRange),
-    XLit(expr::XLit),
-    ZLit(expr::ZLit),
-}
-
-#[derive(Debug, Clone)]
-pub enum BinOp {
-    Pow,
-    Mul,
-    Div,
-    Mod,
-    Add,
-    Sub,
-    Shl,
-    Shr,
-    AShl,
-    AShr,
-    Lt,
-    Lte,
-    Gt,
-    Gte,
-    Eq,
-    Ne,
-    CaseEq,
-    CaseNe,
-    BitAnd,
-    BitXor,
-    BitXnor,
-    BitOr,
-    LogAnd,
-    LogOr,
-}
-
-#[derive(Debug, Clone)]
-pub enum UnOp {
-    Pos,
-    Neg,
-    LogNot,
-    BitNot,
-    RedAnd,
-    RedNand,
-    RedOr,
-    RedNor,
-    RedXor,
-    RedXnor,
-}
-
-struct Writer<'f> {
-    file: &'f mut dyn Write,
-    indent: u16,
-    skip_indent: bool,
+// `pub(super)`: the statement `write` methods in `stmt.rs` (and the
+// macros they expand) share this writer.
+pub(super) struct Writer<'f> {
+    pub(super) file: &'f mut dyn Write,
+    pub(super) indent: u16,
+    pub(super) skip_indent: bool,
 }
 
 impl<'f> Writer<'f> {
-    fn new(file: &'f mut dyn Write) -> Writer<'f> {
+    pub(super) fn new(file: &'f mut dyn Write) -> Writer<'f> {
         Writer {
             file,
             indent: 0,
@@ -227,15 +41,15 @@ impl<'f> Writer<'f> {
         }
     }
 
-    fn indent(&mut self) {
+    pub(super) fn indent(&mut self) {
         self.indent += 1;
     }
 
-    fn dedent(&mut self) {
+    pub(super) fn dedent(&mut self) {
         self.indent -= 1;
     }
 
-    fn skip_indent(&mut self) {
+    pub(super) fn skip_indent(&mut self) {
         // disabled later by a call to verilog_write
         self.skip_indent = true;
     }
@@ -578,7 +392,7 @@ fn write_ports(writer: &mut Writer, ports: &[String], instance_name: &str) -> st
 
 /// Returns the known bit-width of an expression, or `None` when it cannot be
 /// determined without external type information.
-fn compute_expr_width(expr: &Expr) -> Option<Width> {
+pub(super) fn compute_expr_width(expr: &Expr) -> Option<Width> {
     match expr {
         Expr::BitLit(_) => Some(1),
         Expr::WordLit(w) => Some(w.width),
@@ -845,7 +659,7 @@ impl Module {
 }
 
 impl stmt::Case {
-    fn write(&self, writer: &mut Writer) -> std::io::Result<()> {
+    pub(super) fn write(&self, writer: &mut Writer) -> std::io::Result<()> {
         verilog_write!(writer, "case (")?;
         self.subject.write(writer)?;
         writer.skip_indent();
@@ -861,7 +675,7 @@ impl stmt::Case {
 }
 
 impl stmt::CaseZ {
-    fn write(&self, writer: &mut Writer) -> std::io::Result<()> {
+    pub(super) fn write(&self, writer: &mut Writer) -> std::io::Result<()> {
         verilog_write!(writer, "casez (")?;
         self.subject.write(writer)?;
         writer.skip_indent();
@@ -877,7 +691,7 @@ impl stmt::CaseZ {
 }
 
 impl stmt::CaseItem {
-    fn write(&self, writer: &mut Writer) -> std::io::Result<()> {
+    pub(super) fn write(&self, writer: &mut Writer) -> std::io::Result<()> {
         match &self.pattern {
             stmt::CasePattern::Default => verilog_write!(writer, "default")?,
             pattern => {
@@ -899,7 +713,7 @@ impl stmt::CaseItem {
 }
 
 impl stmt::CasePattern {
-    fn write(&self, writer: &mut Writer) -> std::io::Result<()> {
+    pub(super) fn write(&self, writer: &mut Writer) -> std::io::Result<()> {
         match self {
             stmt::CasePattern::Expr(expr) => expr.write(writer)?,
             stmt::CasePattern::PatternLit(pattern_lit) => pattern_lit.write(writer)?,
@@ -910,7 +724,7 @@ impl stmt::CasePattern {
 }
 
 impl stmt::PatternLit {
-    fn write(&self, writer: &mut Writer) -> std::io::Result<()> {
+    pub(super) fn write(&self, writer: &mut Writer) -> std::io::Result<()> {
         let width = self.width;
         let pattern = &self.pattern;
         match self.radix {
@@ -923,7 +737,7 @@ impl stmt::PatternLit {
 }
 
 impl Expr {
-    fn write(&self, writer: &mut Writer) -> std::io::Result<()> {
+    pub(super) fn write(&self, writer: &mut Writer) -> std::io::Result<()> {
         match self {
             Expr::Reference(reference) => write!(writer.file, "{}", reference.name)?,
             Expr::BinOp(expr_bin_op) => {
@@ -1058,63 +872,4 @@ fn str_escape(s: &str) -> String {
     // FIXME This should handle Verilog style escape strings
     // and should escape all quotes, etc.
     format!("\"{s}\"")
-}
-
-#[rustfmt::skip]
-const VERILOG_KEYWORDS: &[&str] = &[
-    "always", "and", "assign", "automatic", "begin", "buf", "bufif0", "bufif1", "byte", "case",
-    "casex", "casez", "cell", "cmos", "config", "deassign", "default", "defparam", "design",
-    "disable", "edge", "else", "end", "endcase", "endconfig", "endfunction", "endgenerate",
-    "endmodule", "endprimitive", "endprogram", "endspecify", "endtable", "endtask", "endtable",
-    "event",
-    "for", "force",
-    "forever", "fork", "function", "generate", "genvar", "highz0", "highz1", "if", "ifnone",
-    "incdir", "include", "initial", "inout", "input", "instance", "integer", "join", "large",
-    "liblist", "library", "localparam", "macromodule", "medium", "module", "nand", "negedge",
-    "nmos", "nor", "noshowcancelled", "not", "notif0", "notif1", "or", "output", "parameter",
-    "pmos", "posedge", "primitive", "priority", "program", "pull0", "pull1", "pulldown",
-    "pullup",
-    "pulsestyle_ondetect", "pulsestyle_onevent", "rcmos", "real", "realtime", "reg", "release",
-    "repeat", "rnmos", "rpmos", "rtran", "rtranif0", "rtranif1", "scalared", "showcancelled",
-    "signed", "small", "specify", "specparam", "strong0", "strong1", "supply0", "supply1", "table",
-    "task", "table", "time", "tran", "tranif0", "tranif1", "tri", "tri0", "tri1", "triand",
-    "trior", "trireg", "unsigned", "use", "uwire", "vectored", "wait", "wand",
-    "weak0", "weak1", "while", "wire", "wor", "xnor", "xor",
-];
-
-/// Takes a Virdant path and converts it to a valid Verilog identifier.
-/// For paths that are already valid Verilog identifiers, it preserves the name.
-/// If the path conflicts with a Verilog keyword, it prefixes the name with a \.
-/// If the path contains .'s, it will prefix the name with a \.
-pub fn valid_verilog_name(path: &str) -> String {
-    if is_simple_verilog_identifier(path) && !VERILOG_KEYWORDS.contains(&path) {
-        path.to_string()
-    } else {
-        format!(r"\{path} ")
-    }
-}
-
-/// Returns a Verilog identifier only if it can be emitted exactly as written.
-pub fn exact_verilog_name(name: &str) -> String {
-    let verilog_name = valid_verilog_name(name);
-    if verilog_name != name {
-        // TODO Support exported names and port names that require escaping while preserving the source spelling.
-        panic!("Name `{name}` cannot be preserved exactly in Verilog");
-    }
-    verilog_name
-}
-
-/// Returns whether a path is already a plain, unescaped Verilog identifier.
-fn is_simple_verilog_identifier(path: &str) -> bool {
-    let mut chars = path.chars();
-
-    let Some(first) = chars.next() else {
-        return false;
-    };
-
-    if !matches!(first, 'a'..='z' | 'A'..='Z' | '_') {
-        return false;
-    }
-
-    chars.all(|ch| matches!(ch, 'a'..='z' | 'A'..='Z' | '0'..='9' | '_'))
 }

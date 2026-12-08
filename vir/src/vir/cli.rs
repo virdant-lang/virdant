@@ -28,14 +28,23 @@ pub struct Args {
 pub enum Command {
     Version {},
     Check {},
-    Compile { path: PathBuf },
-    Build {},
+    Compile { path: PathBuf, backend: Option<String> },
+    Build { backend: Option<String> },
     New { project: String, no_git: bool },
     Bitstream {},
     Synth {},
     Pnr { tries: u32, seed: u32, allow_timing_failure: bool },
     Upload { tries: u32, seed: u32, allow_timing_failure: bool },
     External(Vec<OsString>),
+}
+
+/// The `--backend <NAME>` flag: selects the code-generation backend
+/// for the commands that emit design artifacts.  Takes precedence
+/// over the `[build] backend` key in `virdant.toml` (where a manifest
+/// is in scope); the default is "verilog".
+fn backend_arg() -> Arg {
+    Arg::new("backend").long("backend").num_args(1).value_name("BACKEND")
+        .help("Code-generation backend (default: verilog)")
 }
 
 /// Assemble the full `vir` command line interface.
@@ -56,8 +65,10 @@ fn command_filtered(listed_only: bool) -> ClapCommand {
         ClapCommand::new("compile")
             .arg(Arg::new("path").value_name("PATH")
                 .value_parser(value_parser!(PathBuf))
-                .required(true)),
-        ClapCommand::new("build"),
+                .required(true))
+            .arg(backend_arg()),
+        ClapCommand::new("build")
+            .arg(backend_arg()),
         ClapCommand::new("new")
             .arg(Arg::new("project").value_name("PROJECT").required(true))
             .arg(Arg::new("no-git").long("no-git").action(ArgAction::SetTrue)
@@ -302,8 +313,11 @@ fn from_matches(matches: ArgMatches) -> Args {
         Some(("check", _)) => Command::Check {},
         Some(("compile", m)) => Command::Compile {
             path: m.get_one::<PathBuf>("path").cloned().unwrap(),
+            backend: m.get_one::<String>("backend").cloned(),
         },
-        Some(("build", _)) => Command::Build {},
+        Some(("build", m)) => Command::Build {
+            backend: m.get_one::<String>("backend").cloned(),
+        },
         Some(("synth", _)) => Command::Synth {},
         Some(("new", m)) => Command::New {
             project: m.get_one::<String>("project").cloned().unwrap(),

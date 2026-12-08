@@ -95,8 +95,8 @@ fn main() {
             println!("vir {}", version_string());
         }
         Command::Check { } => check(&args),
-        Command::Compile { path } => compile(path),
-        Command::Build { } => build(&args),
+        Command::Compile { path, ref backend } => compile(path, backend.as_deref()),
+        Command::Build { ref backend } => build(&args, backend.as_deref()),
         Command::New { ref project, no_git } => new_project(&args, project, no_git),
         Command::Bitstream { } => { bitstream(&args); },
         Command::Synth { } => synth(&args),
@@ -133,8 +133,21 @@ fn check(args: &Args) {
     }
 }
 
-fn build(args: &Args) {
-    let (db, builddir) = if let Some(virfile) = &args.location.virfile {
+/// Resolve the code-generation backend name: the `--backend` flag,
+/// else the `[build] backend` key in `virdant.toml` (when the flow
+/// has a manifest), else the "verilog" default.
+fn resolve_backend(flag: Option<&str>, manifest: Option<&Path>) -> String {
+    match flag {
+        Some(flag) => flag.to_string(),
+        None => match manifest {
+            Some(manifest) => common::read_build_config_from(manifest).backend,
+            None => "verilog".to_string(),
+        },
+    }
+}
+
+fn build(args: &Args, backend_flag: Option<&str>) {
+    let (db, builddir, backend) = if let Some(virfile) = &args.location.virfile {
         let paths: Vec<std::path::PathBuf> = virfile
             .split(',')
             .map(|s| std::path::PathBuf::from(s.trim()))
@@ -147,7 +160,9 @@ fn build(args: &Args) {
         }
         let db = common::db_from_files(paths);
         let builddir = std::env::current_dir().unwrap().join("build");
-        (db, builddir)
+        // The `-F` flow has no manifest: the flag or the default.
+        let backend = resolve_backend(backend_flag, None);
+        (db, builddir, backend)
     } else {
         let cwd = args.location.resolve_project_dir();
 
@@ -162,7 +177,8 @@ fn build(args: &Args) {
                 std::process::exit(1);
             }
         };
-        (db, builddir)
+        let backend = resolve_backend(backend_flag, Some(&manifest));
+        (db, builddir, backend)
     };
 
     dump_diagnostics(&db);
@@ -173,8 +189,10 @@ fn build(args: &Args) {
 
     std::fs::create_dir_all(&builddir).unwrap();
     copy_ext_dir(&builddir);
-    let verilog = virdant::verilog::conversion::convert_db_to_verilog(&db);
-    verilog.write_in_dir(&builddir).unwrap();
+    if let Err(error) = vir_common::build::emit(&db, &backend, &builddir) {
+        eprintln!("ERROR: {error}");
+        std::process::exit(1);
+    }
     println!("Wrote Verilog to {}", builddir.to_string_lossy());
 
     // `build/virmanifest.json`: the resolved platform's metadata, for
@@ -298,7 +316,7 @@ fn emit_manifest(args: &Args, db: &Db, builddir: &Path) {
     println!("Wrote manifest to {}", path.to_string_lossy());
 }
 
-fn compile(path: PathBuf) {
+fn compile(path: PathBuf, backend_flag: Option<&str>) {
     let project = path.file_name().unwrap().to_string_lossy().to_owned();
     let builddir = PathBuf::from("build").join(project.as_ref());
 
@@ -316,8 +334,11 @@ fn compile(path: PathBuf) {
     }
 
     std::fs::create_dir_all(&builddir).unwrap();
-    let verilog = virdant::verilog::conversion::convert_db_to_verilog(&db);
-    verilog.write_in_dir(&builddir).unwrap();
+    let backend = resolve_backend(backend_flag, None);
+    if let Err(error) = vir_common::build::emit(&db, &backend, &builddir) {
+        eprintln!("ERROR: {error}");
+        std::process::exit(1);
+    }
     println!("Wrote Verilog to {}", builddir.to_string_lossy());
 }
 
@@ -526,8 +547,11 @@ fn plan_bitstream(args: &Args) -> BitstreamPlan {
 
     std::fs::create_dir_all(&builddir).unwrap();
     copy_ext_dir(&builddir);
-    let verilog = virdant::verilog::conversion::convert_db_to_verilog(&db);
-    verilog.write_in_dir(&builddir).unwrap();
+    let backend = resolve_backend(None, Some(&manifest));
+    if let Err(error) = vir_common::build::emit(&db, &backend, &builddir) {
+        eprintln!("ERROR: {error}");
+        std::process::exit(1);
+    }
     println!("Wrote Verilog to {}", builddir.to_string_lossy());
 
     let Some(toolchain) = vir_common::build::toolchain_for(fpga.to_str_lossy().as_ref()) else {

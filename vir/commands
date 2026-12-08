@@ -25,7 +25,7 @@ Tools:
     completion  Generate shell completion scripts
 
 Flows:
-    build       Compile your design to Verilog
+    build       Compile your design to Verilog (or a --backend target)
     synth       Synthesize your design
     pnr         Place-and-route your design
     bitstream   Generate a bitstream for your FPGA

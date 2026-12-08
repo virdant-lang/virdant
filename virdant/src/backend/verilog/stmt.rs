@@ -7,7 +7,7 @@ use bstr::BString;
 
 use super::macros::{verilog_write, verilog_writeln};
 
-use crate::verilog::Writer;
+use super::emit::Writer;
 use super::Expr;
 
 use crate::common::{Radix, Width};

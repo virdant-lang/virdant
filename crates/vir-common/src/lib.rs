@@ -335,6 +335,44 @@ pub fn read_virt_baud(cwd: &Path) -> Option<u64> {
     }
 }
 
+/// Read the optional `[build]` section from `virdant.toml` in `cwd`.
+/// Currently only `backend`, the code-generation backend name.
+/// A missing file or missing section yields the default
+/// (`backend: "verilog"`); a malformed value is a hard error.
+pub fn read_build_config(cwd: &Path) -> build::BuildOptions {
+    let Some(manifest) = project_manifest(cwd) else {
+        return build::BuildOptions::default();
+    };
+    read_build_config_from(&manifest)
+}
+
+/// Like [`read_build_config`], but reads from an already-resolved
+/// manifest path.
+pub fn read_build_config_from(manifest: &Path) -> build::BuildOptions {
+    let text = match std::fs::read_to_string(manifest) {
+        Ok(text) => text,
+        Err(_) => return build::BuildOptions::default(),
+    };
+    let Ok(toml) = toml::from_str::<toml::Value>(&text) else {
+        return build::BuildOptions::default();
+    };
+    let Some(build_table) = toml.get("build") else {
+        return build::BuildOptions::default();
+    };
+    build::BuildOptions {
+        backend: match build_table.get("backend") {
+            None => "verilog".to_string(),
+            Some(value) => value.as_str().unwrap_or_else(|| {
+                eprintln!(
+                    "error: invalid [build] section in {}: build.backend must be a string",
+                    manifest.display(),
+                );
+                std::process::exit(1);
+            }).to_string(),
+        },
+    }
+}
+
 /// Read the optional toolchain-customization tables (`[synth.yosys]`
 /// and `[pnr.nextpnr]`) from `virdant.toml` in `cwd`.  A missing file
 /// or missing sections yields the default (no customization);

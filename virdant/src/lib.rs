@@ -1,3 +1,4 @@
+pub mod backend;
 pub mod clocks;
 pub mod common;
 pub mod package;
@@ -6,7 +7,6 @@ pub mod db;
 pub mod analysis;
 pub mod queries;
 pub mod diagnostics;
-pub mod verilog;
 pub mod types;
 pub mod typelayout;
 pub mod util;
