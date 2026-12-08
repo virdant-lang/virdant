@@ -14,24 +14,51 @@
 <pre class="doc">{{ doc_body }}</pre>
 {% endif %}
 
-<h2>Definition</h2>
-<div class="definition-wrapper">
-<button class="copy-btn" onclick="copyDefinition(this)">&#x1F4CB;</button>
-<pre class="definition">{{ definition_text }}</pre>
+{% if ports %}
+<h2>Ports</h2>
+<div class="table-wrapper">
+<table>
+  <thead>
+    <tr>
+      <th>Direction</th>
+      <th>Name</th>
+      <th>Type</th>
+      <th>Dependson</th>
+    </tr>
+  </thead>
+  <tbody>
+    {% for port in ports %}
+    <tr>
+      <td>
+        {% if port.direction == "incoming" %}
+          <span class="port-direction port-direction-incoming">incoming</span>
+        {% else %}
+          <span class="port-direction port-direction-outgoing">outgoing</span>
+        {% endif %}
+      </td>
+      <td>
+        <code>{{ port.name }}</code>
+        {% if port.doc_body %}
+          <div class="port-doc">{{ port.doc_body }}</div>
+        {% endif %}
+      </td>
+      <td><code>{{ port.type_str | safe }}</code></td>
+      <td>
+        {% if port.dependson %}
+          <span class="dependson-chips">
+            {%- for dep in port.dependson -%}
+              <code class="dependson-chip">{{ dep }}</code>
+            {%- endfor -%}
+          </span>
+        {% elif port.direction == "outgoing" %}
+          <span class="dependson-empty">&mdash;</span>
+        {% endif %}
+      </td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
 </div>
-{% endblock %}
-{% block scripts %}
-<script>
-function copyDefinition(btn) {
-  var pre = btn.parentNode.querySelector('pre');
-  navigator.clipboard.writeText(pre.textContent).then(function() {
-    btn.textContent = '\u2713';
-    btn.classList.add('copied');
-    setTimeout(function() {
-      btn.textContent = '\uD83D\uDCCB';
-      btn.classList.remove('copied');
-    }, 1500);
-  });
-}
-</script>
+{% endif %}
+
 {% endblock %}

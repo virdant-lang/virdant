@@ -7,6 +7,27 @@
 <span class="sep">/</span>
 <span class="current">{{ name }}</span>
 {% endblock %}
+{% block head_extra %}
+<script>
+(function() {
+  // This block is rendered in <head>, so wait for the DOM before
+  // wiring the socket-ports toggle buttons.
+  document.addEventListener('DOMContentLoaded', function() {
+    var buttons = document.querySelectorAll('.socket-ports-toggle');
+    for (var i = 0; i < buttons.length; i++) {
+      buttons[i].addEventListener('click', function() {
+        var expanded = this.getAttribute('aria-expanded') === 'true';
+        var target = document.getElementById(this.getAttribute('aria-controls'));
+        this.setAttribute('aria-expanded', String(!expanded));
+        if (target) { target.hidden = expanded; }
+        this.textContent = expanded ? 'Show ports' : 'Hide ports';
+      });
+    }
+  });
+})();
+</script>
+{% endblock %}
+
 {% block content %}
 <h1>{% if is_pub %}<span class="pub-badge">pub</span> {% endif %}{% if is_ext %}<span class="ext-badge">ext</span> {% endif %}<span class="kind kind-mod">mod</span> <span class="item-name">{{ name }}</span></h1>
 
@@ -43,7 +64,7 @@
           <div class="port-doc">{{ port.doc_body }}</div>
         {% endif %}
       </td>
-      <td><code>{{ port.type_str }}</code></td>
+      <td><code>{{ port.type_str | safe }}</code></td>
       <td>
         {% if port.dependson %}
           <span class="dependson-chips">
@@ -61,36 +82,76 @@
 </table>
 </div>
 {% endif %}
-{% if sockets %}
-<h3>Sockets</h3>
-<div class="table-wrapper">
-<table>
-  <thead>
-    <tr>
-      <th>Role</th>
-      <th>Name</th>
-      <th>Type</th>
-    </tr>
-  </thead>
-  <tbody>
-    {% for sock in sockets %}
-    <tr>
-      <td><code>{{ sock.role }}</code></td>
-      <td><code>{{ sock.name }}</code></td>
-      <td>
-        {% if sock.href %}
-          <a href="{{ sock.href }}"><code>{{ sock.target }}</code></a>
-        {% else %}
-          <code>{{ sock.target }}</code>
-        {% endif %}{% if sock.args %}<code>{{ sock.args }}</code>{% endif %}
-      </td>
-    </tr>
-    {% endfor %}
-  </tbody>
-</table>
+{% endif %}
+
+{% for sock in sockets %}
+<div class="socket-group">
+  <div class="socket-header">
+    {% if sock.role == "forward" %}
+      <span class="socket-role socket-role-forward">forward socket</span>
+    {% else %}
+      <span class="socket-role socket-role-reverse">reverse socket</span>
+    {% endif %}
+    <code class="socket-name">{{ sock.name }}</code>
+    <span class="socket-of">of</span>
+    {% if sock.href %}
+      <a href="{{ sock.href }}"><code>{{ sock.target }}</code></a>
+    {% else %}
+      <code>{{ sock.target }}</code>
+    {% endif %}{% if sock.args %}<code>{{ sock.args }}</code>{% endif %}
+    {% if sock.ports %}
+    <button class="socket-ports-toggle" type="button"
+            aria-expanded="false"
+            aria-controls="socket-ports-{{ loop.index }}">Show ports</button>
+    {% endif %}
+  </div>
+  {% if sock.ports %}
+  <div class="table-wrapper socket-ports" id="socket-ports-{{ loop.index }}" hidden>
+    <table>
+      <thead>
+        <tr>
+          <th>Direction</th>
+          <th>Channel</th>
+          <th>Type</th>
+          <th>Dependson</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for port in sock.ports %}
+        <tr>
+          <td>
+            {% if port.direction == "incoming" %}
+              <span class="port-direction port-direction-incoming">incoming</span>
+            {% else %}
+              <span class="port-direction port-direction-outgoing">outgoing</span>
+            {% endif %}
+          </td>
+          <td>
+            <code>{{ port.name }}</code>
+            {% if port.doc_body %}
+              <div class="port-doc">{{ port.doc_body }}</div>
+            {% endif %}
+          </td>
+          <td><code>{{ port.type_str | safe }}</code></td>
+          <td>
+            {% if port.dependson %}
+              <span class="dependson-chips">
+                {%- for dep in port.dependson -%}
+                  <code class="dependson-chip">{{ dep }}</code>
+                {%- endfor -%}
+              </span>
+            {% elif port.direction == "outgoing" %}
+              <span class="dependson-empty">&mdash;</span>
+            {% endif %}
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% endif %}
 </div>
-{% endif %}
-{% endif %}
+{% endfor %}
 
 {% if submodules %}
 <h2>Submodules</h2>

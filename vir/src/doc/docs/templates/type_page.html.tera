@@ -23,7 +23,7 @@
   {% for slot in slots %}
   <dt id="slot-{{ slot.name }}">
     <span class="kind kind-{{ slot.kind_label }}">{{ slot.kind_label }}</span>
-    <code>{{ slot.spelling }}</code>
+    <code>{{ slot.signature | safe }}</code>
   </dt>
   {% if slot.doc_body %}
   <dd><pre class="doc">{{ slot.doc_body }}</pre></dd>
@@ -39,7 +39,7 @@
         {% for param in slot.params %}
         <tr>
           <td><code>{{ param.name }}</code></td>
-          <td><code>{{ param.type_str }}</code></td>
+          <td><code>{{ param.type_str | safe }}</code></td>
           <td>{{ param.doc_body }}</td>
         </tr>
         {% endfor %}

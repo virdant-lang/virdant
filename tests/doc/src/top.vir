@@ -38,6 +38,24 @@ pub enum type Op {
     Sleep = 2w2
 }
 
+socket Chan {
+    outgoing req : Word[8]
+    incoming rsp : Word[8] dependson req
+}
+
+//> A module with a socket, to show how socket ports are grouped.
+mod Producer {
+    incoming seed : Word[8] async
+    incoming reading : Reading async
+
+    forward socket chan of Chan
+        where it.req dependson seed
+    {
+        it.req := seed
+    }
+    unused chan.rsp
+}
+
 //> A helper module, instantiated by `Top` below.
 //> It demonstrates how submodule listings appear in the docs.
 mod Blink {

@@ -848,6 +848,84 @@ h1 .ext-badge {
     color: #FFFFFF;
 }
 
+/* Socket role badges (forward / reverse sockets in moddef pages) */
+
+.socket-role {
+    display: inline-block;
+    font-size: 0.75rem;
+    font-weight: 700;
+    padding: 0.15em 0.6em;
+    border-radius: 6px;
+    text-transform: uppercase;
+    letter-spacing: 0.03em;
+    white-space: nowrap;
+}
+
+.socket-role-forward {
+    background: #C23B4B;
+    color: #FFFFFF;
+}
+
+.socket-role-reverse {
+    background: #6F42C1;
+    color: #FFFFFF;
+}
+
+/* Socket groups: a socket with its derived ports, collapsed by
+   default behind a show/hide toggle. */
+
+.socket-group {
+    margin-bottom: 1rem;
+    border: 1px solid var(--color-table-border);
+    border-radius: 8px;
+    overflow: hidden;
+}
+
+.socket-header {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem;
+    padding: 0.5rem 0.75rem;
+    background: var(--color-surface);
+}
+
+.socket-header .socket-name {
+    font-weight: 700;
+}
+
+.socket-header .socket-of {
+    color: var(--color-text-muted);
+}
+
+.socket-ports-toggle {
+    margin-left: auto;
+    background: none;
+    border: 1px solid var(--color-table-border);
+    border-radius: 4px;
+    padding: 0.2rem 0.6rem;
+    cursor: pointer;
+    font-size: 0.8rem;
+    line-height: 1.4;
+    color: var(--color-text);
+    transition: background 0.15s;
+}
+
+.socket-ports-toggle:hover {
+    background: var(--color-brand-light);
+}
+
+/* `.hidden` attribute can be overridden by display rules on the
+   wrapper, so enforce it. */
+.socket-ports[hidden] {
+    display: none;
+}
+
+.socket-ports {
+    margin-bottom: 0;
+    border-top: 1px solid var(--color-table-border);
+}
+
 /* Dependson chips (outgoing ports) */
 
 .dependson-chips {

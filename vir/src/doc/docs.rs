@@ -11,9 +11,11 @@ use serde::Serialize;
 use tera::Tera;
 
 use virdant::analysis::symbols::{Symbol, SymbolId, SymbolKind, SymbolTable};
-use virdant::common::PortDir;
+use virdant::common::{ChannelDir, PortDir};
 use virdant::db::Db;
 use virdant::package::{PackageId, PackageTable};
+use virdant::types::typedef::TypeParam;
+use virdant::types::typ::Type;
 use virdant::syntax::ast::AstNode;
 use virdant::syntax::parsing::Parsing;
 use virdant::syntax::parsing::InternedString;
@@ -170,6 +172,10 @@ struct SocketCtx {
     args: String,
     /// Relative link to the socket-def's page, when resolved.
     href: Option<String>,
+    /// The module's ports derived from this socket's channels (eg,
+    /// `busif.req` for a socket named `busif`), rendered collapsed
+    /// beneath the socket on the moddef page.
+    ports: Vec<PortCtx>,
 }
 
 #[derive(Clone, Serialize)]
@@ -202,7 +208,8 @@ struct SlotParamCtx {
 struct SlotCtx {
     kind_label: &'static str,
     name: String,
-    spelling: String,
+    /// The slot's one-line signature as HTML (type names hyperlinked).
+    signature: String,
     doc_body: String,
     params: Vec<SlotParamCtx>,
 }
@@ -216,6 +223,19 @@ struct SimplePageCtx {
     is_pub: bool,
     doc_body: String,
     definition_text: String,
+    hierarchy: Option<HierarchyLinkCtx>,
+}
+
+#[derive(Clone, Serialize)]
+struct SocketPageCtx {
+    style_href: String,
+    all_packages: Vec<SidebarPkgCtx>,
+    package_name: String,
+    name: String,
+    is_pub: bool,
+    doc_body: String,
+    /// The socketdef's channels, rendered like the moddef ports table.
+    ports: Vec<PortCtx>,
     hierarchy: Option<HierarchyLinkCtx>,
 }
 
@@ -408,6 +428,7 @@ pub fn generate_docs(
                     &tera,
                     &node,
                     &parsing,
+                    db,
                     &kind,
                     item_name.as_bstr(),
                     doc_body.as_bstr(),
@@ -416,6 +437,7 @@ pub fn generate_docs(
                     &tera,
                     &node,
                     &parsing,
+                    db,
                     item_name.as_bstr(),
                     doc_body.as_bstr(),
                 )?,
@@ -603,6 +625,7 @@ pub fn generate_docs(
                     &tera,
                     &node,
                     &parsing,
+                    db,
                     &kind,
                     entry.name.as_bstr(),
                     entry.doc_body.as_bstr(),
@@ -614,6 +637,7 @@ pub fn generate_docs(
                     &tera,
                     &node,
                     &parsing,
+                    db,
                     entry.name.as_bstr(),
                     entry.doc_body.as_bstr(),
                     &item_sidebar,
@@ -789,6 +813,65 @@ fn item_page_href(
     }
     href.push_str(".html");
     href
+}
+
+/// Escape text for safe inclusion in generated HTML.
+fn escape_html(text: &str) -> String {
+    text.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+}
+
+/// One hyperlinked type name: an `<a href>` around `display`, pointing
+/// at `target_name`'s page in `target_pkg` (the rendering page lives at
+/// depth 1, inside a package directory).
+fn type_link_html(from_pkg: Option<&str>, target_pkg: &str, target_name: &str, display: &str) -> String {
+    let href = item_page_href(1, from_pkg, target_pkg, target_name);
+    format!("<a href=\"{href}\">{}</a>", escape_html(display))
+}
+
+/// Render a type as source-like HTML with every type item name
+/// hyperlinked to its doc page.  Display mirrors
+/// `virdant::types::render::render_type` (builtins by bare name,
+/// every other item fully qualified); `params` supplies the declared
+/// names of `Type::Param`s.
+fn render_type_html(db: &Db, from_pkg: Option<&str>, typ: &Type, params: &[TypeParam]) -> String {
+    let packages = db.get_packages();
+    let builtin_pkg = packages.name(packages.builtin()).to_str_lossy().into_owned();
+    match typ {
+        Type::Bit => type_link_html(from_pkg, &builtin_pkg, "Bit", "Bit"),
+        Type::Clock => type_link_html(from_pkg, &builtin_pkg, "Clock", "Clock"),
+        Type::Reset => type_link_html(from_pkg, &builtin_pkg, "Reset", "Reset"),
+        Type::Word(width) => {
+            format!("{}[{width}]", type_link_html(from_pkg, &builtin_pkg, "Word", "Word"))
+        }
+        Type::Param(param_id) => params
+            .get(param_id.0 as usize)
+            .map(|param| escape_html(param.name.to_str_lossy().as_ref()))
+            .unwrap_or_else(|| format!("Param({})", param_id.0)),
+        Type::Usual(symbol_id, args) => {
+            let symbol = db.get_symboltable().symbol(*symbol_id);
+            let pkg = symbol.location.package();
+            let pkg_name = packages.name(pkg).to_str_lossy().into_owned();
+            let item_name = symbol.name().to_str_lossy().into_owned();
+            let display = if pkg == packages.builtin() {
+                item_name.clone()
+            } else {
+                symbol.fqn().to_str_lossy().into_owned()
+            };
+            let linked = type_link_html(from_pkg, &pkg_name, &item_name, &display);
+            if args.is_empty() {
+                linked
+            } else {
+                let rendered_args: Vec<String> = args
+                    .iter()
+                    .map(|arg| render_type_html(db, from_pkg, arg, params))
+                    .collect();
+                format!("{linked}[{}]", rendered_args.join(", "))
+            }
+        }
+    }
 }
 
 fn html_escape(s: &str) -> String {
@@ -978,7 +1061,15 @@ fn docstring_body(doc: InternedString, parsing: &Parsing) -> BString {
 /// every constructor of a union, and every enumerant of an enum.  Each
 /// slot carries its own docstring and, for union constructors and
 /// payload enumerants, the docstrings of its payload parameters.
-fn collect_type_slots(node: &AstNode<'_>, parsing: &Parsing) -> Vec<SlotCtx> {
+/// Signatures and parameter types are rendered as HTML with the type
+/// names hyperlinked; a type that does not resolve (or mentions a
+/// generic parameter) falls back to its escaped spelling.
+fn collect_type_slots(
+    db: &Db,
+    from_pkg: Option<&str>,
+    node: &AstNode<'_>,
+    parsing: &Parsing,
+) -> Vec<SlotCtx> {
     let mut slots = Vec::new();
     for child in node.children() {
         let (kind_label, name) = match child.payload() {
@@ -992,6 +1083,15 @@ fn collect_type_slots(node: &AstNode<'_>, parsing: &Parsing) -> Vec<SlotCtx> {
             .map(|doc| docstring_body(doc.clone(), parsing))
             .unwrap_or_default();
 
+        // Render a type node as linked HTML, falling back to its
+        // escaped spelling when it does not resolve to a mono type.
+        let type_html = |type_node: AstNode<'_>| -> String {
+            match db.get_type_at(type_node.location()) {
+                Ok(typ) if typ.is_mono() => render_type_html(db, from_pkg, &typ, &[]),
+                _ => escape_html(type_node.spelling().to_str_lossy().as_ref()),
+            }
+        };
+
         // A constructor's or enumerant's children are the Annotations
         // wrapper, then one `Param` node per payload parameter, then
         // (for payload enumerants) the value expression.
@@ -1001,7 +1101,7 @@ fn collect_type_slots(node: &AstNode<'_>, parsing: &Parsing) -> Vec<SlotCtx> {
             match sub.payload() {
                 AstNodePayload::Param(param) => params.push(SlotParamCtx {
                     name: parsing.string(param.name.clone()).to_str_lossy().into_owned(),
-                    type_str: sub.child(1).spelling().to_str_lossy().into_owned(),
+                    type_str: type_html(sub.child(1)),
                     doc_body: sub
                         .doc_string()
                         .map(|doc| docstring_body(doc.clone(), parsing))
@@ -1012,18 +1112,18 @@ fn collect_type_slots(node: &AstNode<'_>, parsing: &Parsing) -> Vec<SlotCtx> {
                 // For enumerants, the trailing (non-`Param`) child is
                 // the value expression.
                 _ if index > 0 && kind_label == "enumerant" => {
-                    value = Some(sub.spelling().to_str_lossy().into_owned());
+                    value = Some(escape_html(sub.spelling().to_str_lossy().as_ref()));
                 }
                 _ => {}
             }
         }
 
-        // Reconstruct a clean one-line signature when the slot has
-        // payload parameters or an explicit value: the raw spelling
-        // would otherwise embed the nested parameter doccomments.
+        // Reconstruct a clean one-line signature: the raw spelling
+        // would otherwise embed the nested parameter doccomments.  The
+        // signature is HTML: the type names are hyperlinked.
         let name_str = parsing.string(name.clone()).to_str_lossy().into_owned();
-        let spelling = if params.is_empty() && value.is_none() {
-            child.spelling().to_str_lossy().into_owned()
+        let signature = if kind_label == "field" {
+            format!("{name_str} : {}", type_html(child.child(1)))
         } else {
             let mut signature = name_str.clone();
             if !params.is_empty() {
@@ -1045,7 +1145,7 @@ fn collect_type_slots(node: &AstNode<'_>, parsing: &Parsing) -> Vec<SlotCtx> {
         slots.push(SlotCtx {
             kind_label,
             name: name_str,
-            spelling,
+            signature,
             doc_body: doc_body.to_str_lossy().into_owned(),
             params,
         });
@@ -1219,6 +1319,7 @@ fn render_moddef_page_with_sidebar(
                 target,
                 args,
                 href,
+                ports: Vec::new(),
             });
         }
     }
@@ -1259,6 +1360,60 @@ fn render_moddef_page_with_sidebar(
         })
         .collect();
 
+    // Render every port (including socket channels) as a PortCtx first,
+    // then group the socket-derived ones (paths like `busif.req`) under
+    // their declaring socket.
+    let all_ports: Vec<PortCtx> = ports
+        .iter()
+        .map(|port| {
+            let dir_str = match port.dir {
+                PortDir::Input => "incoming",
+                PortDir::Output => "outgoing",
+                PortDir::Bidir => "bus",
+            };
+            PortCtx {
+                direction: dir_str.to_owned(),
+                name: port.path.to_str_lossy().into_owned(),
+                type_str: port
+                    .typ
+                    .as_ref()
+                    .map(|t| render_type_html(db, Some(&pkg_str), t, &[]))
+                    .unwrap_or_else(|| "?".to_owned()),
+                dependson: dependson_by_port
+                    .get(&port.path)
+                    .cloned()
+                    .unwrap_or_default(),
+                doc_body: doc_by_component
+                    .get(&port.path)
+                    .map(|doc| doc.to_str_lossy().into_owned())
+                    .unwrap_or_default(),
+            }
+        })
+        .collect();
+
+    for sock in sockets.iter_mut() {
+        let prefix = format!("{}.", sock.name);
+        sock.ports = all_ports
+            .iter()
+            .filter(|port| port.name.starts_with(&prefix))
+            .map(|port| {
+                let mut port = port.clone();
+                // Within the socket's group, the socket name prefix is
+                // redundant; show the channel name alone.
+                port.name = port.name[prefix.len()..].to_owned();
+                port
+            })
+            .collect();
+    }
+    let ports: Vec<PortCtx> = all_ports
+        .into_iter()
+        .filter(|port| {
+            !sockets
+                .iter()
+                .any(|sock| port.name.starts_with(&format!("{}.", sock.name)))
+        })
+        .collect();
+
     let ctx = ModdefPageCtx {
         style_href: style_href(1),
         all_packages: all_packages.to_vec(),
@@ -1268,33 +1423,7 @@ fn render_moddef_page_with_sidebar(
         is_ext: matches!(node.payload(), AstNodePayload::ModDef(m) if m.is_ext),
         doc_body: doc_body.to_str_lossy().into_owned(),
         submodules,
-        ports: ports
-            .iter()
-            .map(|port| {
-                let dir_str = match port.dir {
-                    PortDir::Input => "incoming",
-                    PortDir::Output => "outgoing",
-                    PortDir::Bidir => "bus",
-                };
-                PortCtx {
-                    direction: dir_str.to_owned(),
-                    name: port.path.to_str_lossy().into_owned(),
-                    type_str: port
-                        .typ
-                        .as_ref()
-                        .map(|t| virdant::types::render::render_type(db, t))
-                        .unwrap_or_else(|| "?".to_owned()),
-                    dependson: dependson_by_port
-                        .get(&port.path)
-                        .cloned()
-                        .unwrap_or_default(),
-                    doc_body: doc_by_component
-                        .get(&port.path)
-                        .map(|doc| doc.to_str_lossy().into_owned())
-                        .unwrap_or_default(),
-                }
-            })
-            .collect(),
+        ports,
         sockets,
         hierarchy,
     };
@@ -1306,6 +1435,7 @@ fn render_type_page_with_sidebar(
     tera: &Tera,
     node: &AstNode<'_>,
     parsing: &Parsing,
+    db: &Db,
     kind: &SymbolKind,
     item_name: &BStr,
     doc_body: &BStr,
@@ -1317,7 +1447,7 @@ fn render_type_page_with_sidebar(
 
     let definition_span = node.span();
     let definition_text = parsing.text(definition_span);
-    let slots = collect_type_slots(node, parsing);
+    let slots = collect_type_slots(db, Some(package_name), node, parsing);
 
     let ctx = TypePageCtx {
         style_href: style_href(1),
@@ -1339,6 +1469,7 @@ fn render_socket_page_with_sidebar(
     tera: &Tera,
     node: &AstNode<'_>,
     parsing: &Parsing,
+    db: &Db,
     item_name: &BStr,
     doc_body: &BStr,
     all_packages: &[SidebarPkgCtx],
@@ -1347,17 +1478,63 @@ fn render_socket_page_with_sidebar(
 ) -> Result<String, Box<dyn std::error::Error>> {
     let name_str: String = item_name.to_str_lossy().into_owned();
 
-    let definition_span = node.span();
-    let definition_text = parsing.text(definition_span);
+    // The socketdef's channels are its ports: one row each, in the same
+    // shape as the moddef ports table.  Channels parse as `Channel`
+    // statements (not `Component`s), so they are read straight from the
+    // AST: direction and name from the payload, type via typechecking
+    // (falling back to the type's spelling), and `dependson` entries as
+    // written.
+    let mut ports: Vec<PortCtx> = Vec::new();
+    for stmt in node.children() {
+        let AstNodePayload::Channel(channel) = stmt.payload() else {
+            continue;
+        };
+        let direction = match channel.dir {
+            ChannelDir::Outgoing => "outgoing",
+            ChannelDir::Incoming => "incoming",
+        }
+        .to_owned();
+        let type_str = match stmt.typ() {
+            Some(typ_node) => match db.get_type_at(typ_node.location()) {
+                // Generic channels (whose types mention the socketdef's
+                // own parameters) fall back to the written spelling.
+                Ok(typ) if typ.is_mono() => {
+                    render_type_html(db, Some(package_name), &typ, &[])
+                }
+                _ => escape_html(typ_node.spelling().to_str_lossy().as_ref()),
+            },
+            None => "?".to_owned(),
+        };
+        let dependson: Vec<String> = stmt
+            .dependson_entries()
+            .iter()
+            .filter_map(|entry| {
+                entry
+                    .path()
+                    .map(|path| parsing.string(path).to_str_lossy().into_owned())
+            })
+            .collect();
+        let doc_body = stmt
+            .doc_string()
+            .map(|doc| docstring_body(doc.clone(), parsing))
+            .unwrap_or_default();
+        ports.push(PortCtx {
+            direction,
+            name: parsing.string(channel.name.text).to_str_lossy().into_owned(),
+            type_str,
+            dependson,
+            doc_body: doc_body.to_string(),
+        });
+    }
 
-    let ctx = SimplePageCtx {
+    let ctx = SocketPageCtx {
         style_href: style_href(1),
         all_packages: all_packages.to_vec(),
         package_name: package_name.to_owned(),
         name: name_str,
         is_pub: node.payload().is_pub(),
         doc_body: doc_body.to_str_lossy().into_owned(),
-        definition_text: definition_text.to_str_lossy().into_owned(),
+        ports,
         hierarchy,
     };
 
@@ -1416,12 +1593,13 @@ fn render_type_page(
     tera: &Tera,
     node: &AstNode<'_>,
     parsing: &Parsing,
+    db: &Db,
     kind: &SymbolKind,
     item_name: &BStr,
     doc_body: &BStr,
 ) -> Result<String, Box<dyn std::error::Error>> {
     render_type_page_with_sidebar(
-        tera, node, parsing, kind, item_name, doc_body, &[], "", None,
+        tera, node, parsing, db, kind, item_name, doc_body, &[], "", None,
     )
 }
 
@@ -1429,11 +1607,12 @@ fn render_socket_page(
     tera: &Tera,
     node: &AstNode<'_>,
     parsing: &Parsing,
+    db: &Db,
     item_name: &BStr,
     doc_body: &BStr,
 ) -> Result<String, Box<dyn std::error::Error>> {
     render_socket_page_with_sidebar(
-        tera, node, parsing, item_name, doc_body, &[], "", None,
+        tera, node, parsing, db, item_name, doc_body, &[], "", None,
     )
 }
 
