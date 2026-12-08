@@ -1,0 +1,40 @@
+// Nat-kind generic parameters: the parameter is a number literal used for
+// widths.  The reference documentation gives `Word[n : Nat]` as the
+// motivating pattern, so a Nat parameter must be usable as a Word width
+// inside the declaring definition.
+pub mod G[W : Nat] {
+    incoming x : Word[W]
+    outgoing o : Word[W] dependson x {
+        it := x
+    }
+}
+
+// A struct type with a Nat-parameterized field width.
+pub struct type Buf[W : Nat] {
+    data : Word[W]
+}
+
+// A union type with a Nat-parameterized payload width.
+pub union type Opt[W : Nat] {
+    Some(value : Word[W])
+    None()
+}
+
+pub mod Use4 {
+    incoming a : Word[4]
+
+    mod g of G[4]
+    g.x := a
+
+    wire b : Buf[4] {
+        it := ${data=a}
+    }
+
+    wire u : Opt[4] {
+        it := @Some(a)
+    }
+
+    outgoing o : Word[4] dependson a {
+        it := g.o
+    }
+}

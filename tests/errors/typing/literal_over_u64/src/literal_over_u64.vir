@@ -1,0 +1,21 @@
+// A literal whose value requires more than 64 bits must be rejected with a
+// proper diagnostic (over-wide literals are errors, not truncation).  The
+// value below needs 65 bits.  Today the compiler panics with an unwrapped
+// ParseIntError instead of reporting an error.
+pub mod OverU64 {
+    outgoing out : Word[65]
+    // 2^64 needs 65 bits — fine for Word[65], see Wide65 below.
+    // CHECK-NOT: panicked
+    out := 0x1_ffff_ffff_ffff_ffff_ffff
+}
+
+// A value that does not fit the (wide) target must still be DoesntFit.
+pub mod OverWide65 {
+    outgoing out : Word[65]
+    // 2^65 needs 66 bits.
+    // CHECK: doesn't fit
+    out := 0x3_ffff_ffff_ffff_ffff_ffff
+}
+
+// CHECK: FAILED with
+// CHECK-NOT: panicked

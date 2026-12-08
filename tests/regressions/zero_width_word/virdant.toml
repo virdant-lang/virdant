@@ -1,0 +1,5 @@
+[project]
+name = "zero_width_word"
+
+[prog]
+top = "zero_width_word::Top"

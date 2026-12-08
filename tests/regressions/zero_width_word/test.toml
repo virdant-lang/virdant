@@ -1,0 +1,4 @@
+kind = "sim"
+skip = "EXHIBITS BUG: Word[0] typechecks in the frontend but the Verilog backend emits invalid Verilog (0'd0 sized literal and out-of-order part-select x[1:2]; iverilog rejects both), and Word[0] ports silently widen to 1-bit Verilog ports. Unskip once Word[0] is either rejected at check time or lowered correctly."
+
+description = "Zero-width Word[0]: slice, reg, and memory-index corners must not emit invalid Verilog or 1-bit port corruption."

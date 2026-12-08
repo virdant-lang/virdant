@@ -1,0 +1,6 @@
+kind = "check"
+skip = "EXHIBITS BUG: a literal whose value needs >64 bits panics the compiler (ParseIntError PosOverflow unwrap in virdant/src/util.rs) instead of reporting a DoesntFit-style error. Unskip once the compiler emits a real diagnostic."
+
+expect = "error"
+description = "A literal whose value exceeds 64 bits must be a clean compile error, never a panic."
+filecheck = "src/literal_over_u64.vir"

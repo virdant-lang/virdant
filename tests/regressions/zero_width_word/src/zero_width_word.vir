@@ -1,0 +1,38 @@
+import virt
+
+// Corner cases around zero-width words.  Virdant's slice rule (x[hi..lo],
+// width = hi-lo) makes x[2..2] a well-typed Word[0], and Word[0] is accepted
+// everywhere else too (regs, wires, memory indices, struct fields, generic
+// instantiations).  But the Verilog backend cannot represent it: it emits
+// the sized literal 0'd0 (rejected by iverilog) and out-of-order
+// part-selects like x[1:2] (also rejected by iverilog), and it silently
+// widens Word[0] ports to 1-bit Verilog ports.
+pub mod Top for virt::Virt {
+    //> Primary clock.
+    incoming clock : Clock
+
+    //> Cycles elapsed since reset.
+    reg cycle : Word[6] {
+        initial it <= 0
+        it <= it + 1
+    }
+
+    //> A zero-width register: lowers to `reg r;` plus `r = 0'd0;` today.
+    reg nothing : Word[0] {
+        initial it <= 0
+        it <= it
+    }
+
+    //> A zero-width slice of a real word: lowers to cycle[1:2] today.
+    wire empty_slice : Word[0] {
+        it := cycle[2..2]
+    }
+
+    //> Exit cleanly after two cycles if the backend survived.
+    outgoing exit : Valid[Word[8]] {
+        it := if {
+            when cycle == 2 => @Valid(0)
+            else => @Invalid()
+        }
+    }
+}

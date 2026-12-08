@@ -1,0 +1,5 @@
+kind = "check"
+skip = "EXHIBITS BUG: Nat-kind generic parameters are parsed but unusable \u2014 Word[W] inside a [W : Nat] definition fails with 'Type argument mismatch: parameter n of Word expects a Nat, but found a type' on every definition form (mod, struct type, union type). No other test in the tree exercises Nat parameters. Unskip once Nat parameters resolve."
+
+expect = "ok_no_warnings"
+description = "Nat-kind generic parameters ([W : Nat]) must be usable as Word[W] inside the declaring definition."
