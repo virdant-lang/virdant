@@ -40,7 +40,7 @@ use bstr::{BStr, BString};
 use bstr::ByteSlice;
 use indexmap::{IndexMap, IndexSet};
 
-use crate::analysis::element::{ElementAnalysis, ElementId};
+use crate::analysis::element::{ElementAnalysis, ElementId, fold_self};
 use crate::types::Type;
 use crate::analysis::dependency::EdgeKind;
 use crate::analysis::symbols::{Symbol, SymbolId, SymbolKind};
@@ -322,7 +322,7 @@ fn collect_declared_edges_for_component(
     }
     for entry_node in stmt.dependson_entries() {
         let Some(entry_path) = entry_node.path() else { continue };
-        let entry: BString = stmt.parsing.string(entry_path).to_owned();
+        let entry: BString = fold_self(stmt.parsing.string(entry_path)).into_owned();
         let reason = entry_is_legal(
             element_analysis,
             own_incoming_paths,
@@ -359,7 +359,7 @@ fn entry_is_legal(
         .resolve_dotted(entry)
         .and_then(|id| element_analysis.component(id))
     else {
-        return Some("could not be resolved to a component of this module".into());
+        return Some("could not be resolved to an element of this module".into());
     };
     if component.component_kind() != ComponentKind::Incoming {
         return Some("is not an `incoming` port of this module".into());
@@ -553,7 +553,7 @@ fn where_entry_is_legal(
         .resolve_dotted(entry)
         .and_then(|id| element_analysis.component(id))
     else {
-        return Some("could not be resolved to a component of this module".into());
+        return Some("could not be resolved to an element of this module".into());
     };
     let component_id = component.id();
     if component.component_kind() != ComponentKind::Incoming {
@@ -759,7 +759,7 @@ fn collect_where_edges_for(
             let entries_node = item.child(1);
             for entry_node in entries_node.children() {
                 let Some(entry_path) = entry_node.path() else { continue };
-                let entry: BString = parsing.string(entry_path).to_owned();
+                let entry: BString = fold_self(parsing.string(entry_path)).into_owned();
                 match where_entry_is_legal(
                     element_analysis,
                     &own_incoming_paths,
@@ -892,11 +892,11 @@ fn collect_imported_edges(
             }
             for entry_node in child_stmt.dependson_entries() {
                 let Some(entry_path) = entry_node.path() else { continue };
-                let entry: BString = child_parsing.string(entry_path).to_owned();
+                let entry = fold_self(child_parsing.string(entry_path));
                 if entry_is_legal(
                     &child_element_analysis,
                     &child_incoming_paths,
-                    entry.as_bstr(),
+                    &entry,
                 )
                 .is_some()
                 {

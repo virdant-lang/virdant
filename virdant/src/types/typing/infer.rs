@@ -1175,6 +1175,12 @@ impl Typing {
                         Err(())
                     }
                 }
+            } else if path == BStr::new(b"self") {
+                self.flag_unknown(
+                    node,
+                    "self names the module itself; it is not a component and cannot be read",
+                );
+                Err(())
             } else {
                 self.flag_unknown(node, format!("Unknown component {}", path));
                 Err(())

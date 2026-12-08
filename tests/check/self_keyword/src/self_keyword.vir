@@ -1,0 +1,51 @@
+// The `self` keyword names the root element of the enclosing module:
+// `self` alone is the module itself, `self.x` is exactly `x` at top
+// level, and `self.inst.member` is exactly `inst.member`.  Every form
+// below is the sigil-less spelling of the same reference, so the
+// module must build with no diagnostics.
+
+socket Duct {
+    outgoing fwd : Word[4]
+    incoming rev : Word[4]
+}
+
+mod Double {
+    incoming a      : Word[4]
+    outgoing double : Word[4] dependson a {
+        it := self.a + self.a
+    }
+}
+
+pub mod Top {
+    incoming inp : Word[4]
+    outgoing out : Word[4] dependson self.inp
+
+    wire piped : Word[4]
+    self.piped := self.inp
+
+    forward socket left of Duct
+        where it.fwd dependson self.inp
+    {
+        it.fwd := self.piped
+    }
+    reverse socket right of Duct
+        where it.rev dependson self.inp
+    {
+        it.rev := self.piped
+    }
+    self.left :=: self.right
+    unused self.left.rev
+    unused self.right.rev
+
+    mod dbl of Double
+    self.dbl.a := self.right.fwd
+
+    wire echoed : Word[4]
+    self.echoed := self.dbl.double
+
+    out := self.echoed + self.piped
+}
+
+// CHECK-NOT: ERROR
+// CHECK-NOT: WARNING
+// CHECK: Check OK

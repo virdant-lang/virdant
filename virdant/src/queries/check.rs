@@ -14,7 +14,7 @@ use indexmap::IndexSet;
 
 use crate::analysis::annotations::{memory_style_annotation, MemoryStyle};
 use crate::analysis::memory_image::{self, memory_image_annotation, MemoryImage, MemoryImageKind};
-use crate::analysis::element::resolve_it_path_to_owned;
+use crate::analysis::element::{fold_self, resolve_it_path_to_owned};
 use crate::analysis::symbols::{SymbolId, SymbolKind, SymbolTable};
 use crate::analysis::Location;
 use crate::common::graph::{Graph, VertIndex};
@@ -1477,6 +1477,7 @@ pub(crate) fn resolve_mono_socket(
     use crate::syntax::payload::AstNodePayload;
     use crate::types::substitute::substitute;
 
+    let path = fold_self(path);
     let segments: Vec<&[u8]> = path.split(|b| *b == b'.').collect();
     let (socket_name, instance_segments) = segments.split_last()?;
 

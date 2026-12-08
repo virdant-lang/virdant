@@ -119,7 +119,7 @@ module's incoming clock ports. See ./driver-blocks.md and ./memory.md.
 * Entries must be the module's own `incoming` ports:
   * ``Bad `dependson` entry `X`: is not an `incoming` port of this module``
     (outgoing port, wire, or submodule path).
-  * ``Bad `dependson` entry `X`: could not be resolved to a component of this module``.
+  * ``Bad `dependson` entry `X`: could not be resolved to an element of this module``.
 * Carrier restriction — `dependson` is allowed **only** on `outgoing` and
   `outgoing wire`:
   * ``` `dependson` is not allowed on `X`: internal signals may not declare
@@ -312,6 +312,9 @@ The `memory` statement: shape, indexing, write-site, and image rules.  See
 * `Unresolved component X` — a driver statement names a nonexistent target.
 * `Unknown component X` — an expression references a nonexistent name,
   including bad submodule paths (`it.mem`, `it.carry`).
+* `self` alone is the module itself, not a component; reading it is an
+  error (see ./modules.md for the `self` keyword). `self.it` has no
+  special error either: it fails like any other unknown member path.
 * Let bindings do not pull unrelated names into scope; referencing anything
   not bound is `Unknown component X`.
 

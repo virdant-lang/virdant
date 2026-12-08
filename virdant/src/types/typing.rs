@@ -13,7 +13,7 @@ use indexmap::IndexSet;
 use indexmap::IndexMap;
 
 use crate::analysis::element::{ElementAnalysis, ElementId};
-use crate::analysis::element::{find_it_context, resolve_it_path};
+use crate::analysis::element::{find_it_context, fold_self_in_place, resolve_it_path};
 use crate::analysis::symbols::{Symbol, SymbolId};
 use crate::common::WordValue;
 use crate::common::{BinOp, ComponentKind, Flow, UnOp as UnOp, Width};
@@ -224,6 +224,14 @@ impl Typing {
     // Checks that in a clean typecheck, all expressions in the tree have an annotation.
     pub fn validate(&mut self, builder: &mut Builder, parsing: &Parsing, symbol_id: SymbolId) {
         if self.diagnostics.iter().any(|diag| diag.level() == DiagnosticLevel::Error) {
+            return;
+        }
+        if builder
+            .get_element_analysis(symbol_id)
+            .diagnostics()
+            .iter()
+            .any(|diag| diag.level() == DiagnosticLevel::Error)
+        {
             return;
         }
         if self.has_unresolved_referent(builder, symbol_id) {
@@ -633,6 +641,7 @@ fn collect_bidirectional_drivers(
                     &mut resolved_path,
                     find_it_context(&node).as_deref().map(BStr::new),
                 );
+                fold_self_in_place(&mut resolved_path);
 
                 if let Some(comp) = element_analysis
                     .resolve_dotted(resolved_path.as_bstr())

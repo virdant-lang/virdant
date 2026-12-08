@@ -5,7 +5,7 @@
 // CHECK: Bad `dependson` entry `out_b`: is not an `incoming` port of this module
 // CHECK: Bad `dependson` entry `w`: is not an `incoming` port of this module
 // CHECK: Bad `dependson` entry `sub.out`: is not an `incoming` port of this module
-// CHECK: Bad `dependson` entry `nowhere`: could not be resolved to a component of this module
+// CHECK: Bad `dependson` entry `nowhere`: could not be resolved to an element of this module
 // CHECK: Wrong type: Expected Clock but found Bit
 // CHECK: Marked `unused` but used: inp
 pub mod BadEntries {

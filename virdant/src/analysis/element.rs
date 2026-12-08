@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::sync::Arc;
 
 use bstr::{BStr, BString, ByteSlice};
@@ -6,7 +7,7 @@ use indexmap::{IndexMap, IndexSet};
 use crate::analysis::Location;
 use crate::analysis::domain::Domain;
 use crate::analysis::symbols::{Symbol, SymbolId, SymbolKind};
-use crate::common::source::Region;
+use crate::common::source::{LineCol, Region, Span};
 use crate::common::{ChannelDir, ComponentKind, Flow, PortDir, SocketRole};
 use crate::db::Builder;
 use crate::diagnostics::{self, Diagnostic};
@@ -36,6 +37,23 @@ pub enum ElementKind {
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct ElementPath(Vec<BString>);
+
+impl std::fmt::Display for ElementPath {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        if self.0.is_empty() {
+            return write!(f, "self");
+        }
+        let mut first = true;
+        for segment in &self.0 {
+            if !first {
+                f.write_str(".")?;
+            }
+            first = false;
+            f.write_str(segment.to_str_lossy().as_ref())?;
+        }
+        Ok(())
+    }
+}
 
 impl ElementPath {
     pub fn segments(&self) -> &[BString] {
@@ -298,8 +316,12 @@ impl ElementAnalysis {
     }
 
     pub fn resolve(&self, path: &ElementPath) -> Option<ElementId> {
+        let mut segments = path.segments();
+        if segments.first().map(|s| s.as_bstr()) == Some(b"self".as_bstr()) {
+            segments = &segments[1..];
+        }
         let mut cur = self.root;
-        for segment in path.segments() {
+        for segment in segments {
             let mut found = None;
             for &child in self.children_of(cur) {
                 if self.canonical.get(&child).and_then(|p| p.last()) == Some(segment.as_bstr()) {
@@ -321,17 +343,7 @@ impl ElementAnalysis {
     }
 
     pub fn display_path(&self, path: &ElementPath) -> BString {
-        if path.0.is_empty() {
-            return BString::from("self");
-        }
-        let mut out = BString::from(Vec::new());
-        for (i, segment) in path.0.iter().enumerate() {
-            if i > 0 {
-                out.push(b'.');
-            }
-            out.extend_from_slice(segment);
-        }
-        out
+        BString::from(path.to_string())
     }
 
     pub fn implicit_clock(&self) -> Option<ElementId> {
@@ -409,6 +421,7 @@ impl FlatAnalysis {
     }
 
     fn resolve(&self, path: &BStr) -> Option<Element> {
+        let path = path.strip_prefix(b"self.").unwrap_or(path);
         self.components
             .iter()
             .find(|(path_, _)| path_ == path)
@@ -480,6 +493,29 @@ impl ElementAnalysis {
             .map(|(location, (id, kind))| (location.clone(), (flat_id(*id), *kind)))
             .collect();
         analysis.diagnostics = flat.diagnostics;
+        let moddef_package = moddef_location.package();
+        for (&id, path) in &analysis.canonical {
+            if analysis.resolve(path) != Some(id) {
+                let region = analysis
+                    .element(id)
+                    .and_then(|element| element.name_region().cloned())
+                    .unwrap_or_else(|| {
+                        Region::new(
+                            moddef_package,
+                            Span::new(LineCol::new(1, 1), LineCol::new(1, 1)),
+                        )
+                    });
+                analysis.diagnostics.push(Diagnostic::new(
+                    region,
+                    diagnostics::Internal {
+                        message: format!(
+                            "element {id:?}'s canonical path does not re-resolve to itself"
+                        )
+                        .into(),
+                    },
+                ));
+            }
+        }
         analysis
     }
 
@@ -2467,7 +2503,7 @@ fn collect_references(
 fn resolve_path_component(
     node: &AstNode<'_>,
     parsing: &Parsing,
-    flat: &FlatAnalysis,
+    flat: &mut FlatAnalysis,
     it_context: Option<&BStr>,
 ) -> Option<Element> {
     if let Some(path_interned) = node.path() {
@@ -2487,6 +2523,21 @@ fn resolve_path_component(
         return flat.resolve(resolved.as_bstr());
     }
     None
+}
+
+pub(crate) fn fold_self<'a>(path: &'a BStr) -> Cow<'a, BStr> {
+    match path.strip_prefix(b"self.") {
+        Some(stripped) => Cow::Borrowed(BStr::new(stripped)),
+        None => Cow::Borrowed(path),
+    }
+}
+
+pub(crate) fn fold_self_in_place(path: &mut BString) {
+    if path.starts_with(b"self.") {
+        let stripped = path[5..].to_vec();
+        path.clear();
+        path.extend_from_slice(&stripped);
+    }
 }
 
 pub(crate) fn resolve_it_path(

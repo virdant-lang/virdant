@@ -171,6 +171,9 @@ pub enum DiagnosticPayload {
     UnresolvedComponent(UnresolvedComponent),
     /// A path uses the component name instead of `it` inside a driver block.
     NotIt(NotIt),
+    /// An internal compiler invariant was violated. This is always a
+    /// bug in the compiler, never in the user's program.
+    Internal(Internal),
     /// A driver block (it-block) makes no use of the component it is
     /// attached to: nothing inside the block reads or drives `it`, so
     /// the block's drivers do not depend on (or drive) the component at
@@ -703,6 +706,11 @@ pub struct UnresolvedComponent {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NotIt {
     pub component: BString,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Internal {
+    pub message: BString,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1326,6 +1334,9 @@ impl Diagnostic {
                     d.component,
                 ).into()
             }
+            DiagnosticPayload::Internal(d) => {
+                format!("Internal compiler error: {}", d.message).into()
+            }
             DiagnosticPayload::IrrelevantDriverBlock(d) => {
                 format!(
                     "Driver block for '{}' is irrelevant: it makes no use of 'it'",
@@ -1746,6 +1757,7 @@ impl Diagnostic {
             DiagnosticPayload::DriverForSink(_) => "DriverForSink",
             DiagnosticPayload::UnresolvedComponent(_) => "UnresolvedComponent",
             DiagnosticPayload::NotIt(_) => "NotIt",
+            DiagnosticPayload::Internal(_) => "Internal",
             DiagnosticPayload::IrrelevantDriverBlock(_) => "IrrelevantDriverBlock",
             DiagnosticPayload::UnresolvedCtor(_) => "UnresolvedCtor",
             DiagnosticPayload::UnusedSource(_) => "UnusedSource",
@@ -1894,6 +1906,7 @@ from_diagnostic! {
     MemoryStyleInvalid, MemoryStyleBlockAsyncRead,
     NetReadWithoutTap, TapNotOnNet,
     DriverForSink, UnresolvedComponent, NotIt, IrrelevantDriverBlock, UnresolvedCtor, UnusedSource, ReadFromSink,
+    Internal,
     UnfilledHole, ModuleCycle, UnresolvedMethod, WrongType, Unknown, DoesntFit, NotWordType,
     CantTruncate, Todo, MatchNotExhaustive, MatchOverlappingArm, InvalidDocstring,
     DuplicateEnumValue, EnumPartiallySpecified, EnumPayloadEnumerant, IndexOutOfBounds, IndexRangeOutOfBounds, InvalidIndexRange,

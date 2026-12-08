@@ -377,6 +377,8 @@ Ofness :=
 Path :=
       Ident ("." Ident)*
     | "it" ("." Ident)*
+    | "self" ("." Ident)*
+    | "self" "." "it" ("." Ident)*
 
 Index := "Nat"
 

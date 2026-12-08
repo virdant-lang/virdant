@@ -216,6 +216,33 @@ The part after `::` is the item name as defined inside that package.
 - Only `pub` items of the imported package are visible (see `pub`
   visibility above).
 
+## The `self` keyword
+
+`self` names the module itself: the root element of the module's
+contents. It is optional — every reference written with `self` has an
+identical sigil-less spelling:
+
+```virdant
+mod dbl of Double
+self.dbl.a := self.inp       // same as: dbl.a := inp
+wire echoed : Word[4]
+self.echoed := self.dbl.double  // same as: echoed := dbl.double
+```
+
+- `self` alone is the module; it is not a component and cannot be read
+  or driven.
+- `self.x` is exactly `x` at top level.
+- `self.inst.member` is exactly `inst.member`, through submodule
+  instance and socket instance paths (`self.link.rev`).
+- It is accepted wherever a component reference is: driver targets,
+  expressions, `dependson`/`where` entries, `:=:` endpoints, and
+  `unused` marks.
+- `self` has no `it` member: `self.it` fails with the same
+  unresolved-reference diagnostics as any other unknown member path.
+  Write `it`, or the plain path.
+- `self` is reserved: a program that used `self` as a name now fails
+  to parse.
+
 ## `incoming { ... }` forwarding block
 
 When a single incoming port must be forwarded to multiple submodules,

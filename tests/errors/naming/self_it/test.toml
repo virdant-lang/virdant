@@ -1,0 +1,4 @@
+kind = "check"
+expect = "error"
+description = "self.it resolves like any unknown member path: self has no it member, so reading it, driving it, or listing it as a dependson entry fails with the standard unresolved-reference diagnostics"
+filecheck = "src/self_it.vir"

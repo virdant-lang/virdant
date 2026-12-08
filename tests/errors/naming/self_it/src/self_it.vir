@@ -1,0 +1,32 @@
+// `self` names the module's root element and has no `it` member:
+// `self.it` (with or without a member suffix) fails with the same
+// unresolved-reference diagnostics as any other unknown member path,
+// e.g. `foo.bar` on a submodule `foo` without a port `bar`.
+
+pub mod Top {
+    incoming inp : Bit
+    outgoing out : Bit {
+        it := self.it
+    }
+}
+
+pub mod Target {
+    incoming inp : Bit
+    outgoing out : Bit {
+        self.it := inp
+    }
+}
+
+pub mod Declared {
+    incoming inp : Bit
+    outgoing out : Bit dependson self.it {
+        it := inp
+    }
+}
+
+// CHECK: Unknown component self.it
+// CHECK: Unresolved component self.it
+// CHECK: Bad `dependson` entry `it`: could not be resolved to an element of this module
+// CHECK: FAILED with
+// CHECK: 5 ERROR
+// CHECK: Check failed

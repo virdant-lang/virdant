@@ -8,7 +8,7 @@
 // CHECK: `dependson` is not allowed on `it.ready`: is not a driven channel of socket instance `c`: a `forward` socket drives `outgoing` channels, not `incoming`
 // CHECK: Bad `dependson` entry `d.req`: is not a receiving channel or `incoming` port of this module
 // CHECK: Bad `dependson` entry `out_port`: is not a receiving channel or `incoming` port of this module
-// CHECK: Bad `dependson` entry `nowhere`: could not be resolved to a component of this module
+// CHECK: Bad `dependson` entry `nowhere`: could not be resolved to an element of this module
 // CHECK: `dependson` is not allowed on `c.req`: names socket `c`, but this `where` clause is attached to socket instance `e`
 // CHECK: `dependson` is not allowed on `it.ready`: declares the same channel in more than one `where` clause
 socket Chan {

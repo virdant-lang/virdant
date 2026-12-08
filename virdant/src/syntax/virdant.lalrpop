@@ -1382,6 +1382,22 @@ Path: AstNodeId = {
 
         parser.add_node(payload, span, num_children)
     },
+    <ll:@L> "self" <_end:("." Ident)*> <rr:@R> => {
+        let span = parser.record_span(ll, rr);
+        let path = parser.intern(ll, rr);
+        let payload = AstNodePayload::Path(payload::Path { path });
+        let num_children = 0;
+
+        parser.add_node(payload, span, num_children)
+    },
+    <ll:@L> "self" "." "it" <_end:("." Ident)*> <rr:@R> => {
+        let span = parser.record_span(ll, rr);
+        let path = parser.intern(ll, rr);
+        let payload = AstNodePayload::Path(payload::Path { path });
+        let num_children = 0;
+
+        parser.add_node(payload, span, num_children)
+    },
 }
 
 Index: u16 = {
@@ -1549,6 +1565,7 @@ extern {
         "platform" => Token::KwPlatform,
         "for" => Token::KwFor,
         "default" => Token::KwDefault,
+        "self" => Token::KwSelf,
         "Str" => Token::Str,
         "DocComment" => Token::DocComment,
         "DocBang" => Token::DocBang,

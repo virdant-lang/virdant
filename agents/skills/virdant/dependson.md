@@ -47,7 +47,7 @@ pub mod Pair {
   name that resolves nowhere is an error:
 
   - ``Bad `dependson` entry `out_b`: is not an `incoming` port of this module``
-  - ``Bad `dependson` entry `nowhere`: could not be resolved to a component of this module``
+  - ``Bad `dependson` entry `nowhere`: could not be resolved to an element of this module``
 
 - The declared set must be exhaustive. Absence of a list is an empty
   declaration. If a port's drivers — or its submodules' declared

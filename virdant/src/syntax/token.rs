@@ -145,6 +145,7 @@ pub enum Token {
     #[token(b"platform")]  KwPlatform,
     #[token(b"for")]       KwFor,
     #[token(b"default")]   KwDefault,
+    #[token(b"self")]      KwSelf,
 
     // Unused
     #[token(b"/*")]        SlashStar,
@@ -165,7 +166,7 @@ pub const KEYWORDS: &[&str] = &[
     "if", "it", "else", "when",
     "match", "let", "unused", "initial",
     "true", "false", "dontcare", "dependson", "where",
-    "platform", "for", "default",
+    "platform", "for", "default", "self",
 ];
 
 impl std::fmt::Display for Token {

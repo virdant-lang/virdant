@@ -1,0 +1,4 @@
+kind = "check"
+expect = "ok_no_warnings"
+description = "The self keyword resolves to the module's root element: bare self, self-prefixed top-level components, submodule instance paths, socket channels, dependson paths, and :=: endpoints all resolve identically to the sigil-less forms"
+filecheck = "src/self_keyword.vir"
