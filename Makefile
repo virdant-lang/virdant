@@ -3,8 +3,39 @@
 VIR    ?= $(CURDIR)/target/release/vir
 RUNNER ?= $(CURDIR)/target/release/vir-virtue
 
-build: virdant/target/lib
+# Install destination.  Mirrors install.sh (${VIRDANT_INSTALL_DIR:-$HOME/.virdant}).
+PREFIX ?= $(HOME)/.virdant
+
+# Everything the release build depends on: workspace manifests, the
+# lockfile, and every source file in the workspace crates (including
+# lib/*.vir, which wasm32.rs embeds via include_str!).  Re-evaluated at
+# every make invocation, so newly added files are picked up too.
+CARGO_SOURCES := Cargo.toml Cargo.lock \
+	$(shell find virdant vir crates -type f) \
+	$(wildcard lib/*.vir)
+
+# `make build` stages a self-contained, deployable tree in build/virdant/
+# with the runtime layout: bin/ (the `vir` dispatcher and `vir-*`
+# companions), lib/ (the standard library packages), and assets/
+# (project templates).  `vir` finds lib/ and assets/ relative to the
+# executable, so this directory can be rsynced anywhere as-is.
+#
+# Both steps are stamped, so a no-change `make build` does nothing:
+# cargo runs only when workspace sources changed, and staging runs only
+# when the release build or lib/assets changed.
+build: build/virdant/.staged
+
+target/release/.build-stamp: $(CARGO_SOURCES) | virdant/target/lib
 	cargo build --release --workspace
+	touch $@
+
+build/virdant/.staged: target/release/.build-stamp \
+		$(wildcard lib/*.vir) $(shell find assets -type f)
+	mkdir -p build/virdant/bin
+	find ./target/release -maxdepth 1 -type f -executable -name 'vir*' -exec cp {} build/virdant/bin/ \;
+	rsync --delete -a ./lib/    build/virdant/lib/
+	rsync --delete -a ./assets/ build/virdant/assets/
+	touch $@
 
 # Cargo's build script places generated artifacts in OUT_DIR, which has the
 # concrete form: target/<profile>/build/<crate>-<hash>/out/foo.grammar
@@ -60,25 +91,22 @@ test_cli: install
 
 clean:
 	cargo clean
+	rm -rf build/virdant build/deb
 
+# Copy the staged tree from `make build` into PREFIX.  --delete prunes
+# files that no longer exist in the staging tree (removed binaries, lib
+# packages, or assets).
 install: build
-	mkdir -p ${HOME}/.local/virdant/bin
-	mkdir -p ${HOME}/.local/virdant/lib
-	mkdir -p ${HOME}/.local/virdant/assets
-	find ./target/release -maxdepth 1 -type f -executable -name 'vir*' -exec cp {} ${HOME}/.local/virdant/bin/ \;
-	cp -r ./lib/* ${HOME}/.local/virdant/lib/
-	cp -r ./assets/* ${HOME}/.local/virdant/assets/
+	rsync --delete -a build/virdant/ $(PREFIX)/
 
 release: build
 	mkdir -p build/deb/virdant
 	mkdir -p build/deb/virdant/DEBIAN
 	mkdir -p build/deb/virdant/usr/local/bin
 	mkdir -p build/deb/virdant/usr/lib/virdant
-	cp -r ./target/release/vir     build/deb/virdant/usr/local/bin/
-	cp -r ./target/release/vir-run build/deb/virdant/usr/local/bin/
-	cp -r ./target/release/vir-ls build/deb/virdant/usr/local/bin/
-	cp -r ./lib                    build/deb/virdant/usr/lib/virdant
-	cp -r ./assets                 build/deb/virdant/usr/lib/virdant/
+	cp -r ./build/virdant/bin/*    build/deb/virdant/usr/local/bin/
+	cp -r ./build/virdant/lib      build/deb/virdant/usr/lib/virdant
+	cp -r ./build/virdant/assets   build/deb/virdant/usr/lib/virdant/
 	VERSION=$$(git branch --show-current); \
 	echo "Package: virdant"                                   > build/deb/virdant/DEBIAN/control; \
 	echo "Version: $${VERSION#v}"                             >> build/deb/virdant/DEBIAN/control; \

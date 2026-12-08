@@ -153,7 +153,7 @@ simulators installed (Verilator, Icarus Verilog, SDL2):
 
     make clean
     make test        # Rust unit tests + tests/ls + the parallel test runner
-    make test_cli    # CLI end-to-end tests (installs into ~/.local/virdant first)
+    make test_cli    # CLI end-to-end tests (installs into ~/.virdant first)
 
 Also confirm generated artifacts are current:
 
