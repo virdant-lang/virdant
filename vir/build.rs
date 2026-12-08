@@ -42,12 +42,22 @@ fn main() {
     // (Modifications to already-checked-out files are picked up only
     // by other triggers of a rebuild, such as an ordinary `cargo
     // build` after editing source files.)
-    println!("cargo:rerun-if-changed=VERSION");
-    println!("cargo:rerun-if-changed=.git/HEAD");
+    //
+    // Paths must be absolute: `cargo:rerun-if-changed` interprets
+    // relative paths against the crate directory (`vir/`), and a
+    // missing watched file makes the build script perpetually dirty
+    // (recompiling on every cargo invocation).
+    println!("cargo:rerun-if-changed={}", base_dir.join("VERSION").display());
+    println!("cargo:rerun-if-changed={}", base_dir.join(".git/HEAD").display());
     let head_ref = std::fs::read_to_string(base_dir.join(".git/HEAD")).unwrap_or_default();
     let head_ref = head_ref.trim().strip_prefix("ref: ").unwrap_or("");
     if !head_ref.is_empty() {
-        println!("cargo:rerun-if-changed={head_ref}");
+        // HEAD holds e.g. `ref: refs/heads/master`; the ref file lives
+        // under `.git/`.
+        println!(
+            "cargo:rerun-if-changed={}",
+            base_dir.join(".git").join(head_ref).display()
+        );
     }
 }
 

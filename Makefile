@@ -25,8 +25,15 @@ CARGO_SOURCES := Cargo.toml Cargo.lock \
 # when the release build or lib/assets changed.
 build: build/virdant/.staged
 
-target/release/.build-stamp: $(CARGO_SOURCES) | virdant/target/lib
+target/release/.build-stamp: $(CARGO_SOURCES)
 	cargo build --release --workspace
+	touch $@
+
+# Copy of lib/ beside target/release (two levels above the test
+# binaries), so `vir` finds the standard library during test runs.
+target/lib/.copied: $(wildcard lib/*.vir)
+	mkdir -p target/lib
+	cp -r ./lib/* target/lib/
 	touch $@
 
 build/virdant/.staged: target/release/.build-stamp \
@@ -44,11 +51,7 @@ grammar:
 	cargo build -p virdant
 	cp $$(ls -t target/debug/build/virdant-*/out/syntax/virdant.grammar | head -n1) GRAMMAR.txt
 
-virdant/target/lib:
-	mkdir -p target/lib
-	cp -r ./lib/* target/lib/
-
-test_runner: virdant/target/lib build
+test_runner: target/lib/.copied build/virdant/.staged
 	$(RUNNER)
 	@echo
 	@echo "########################################"
@@ -56,17 +59,18 @@ test_runner: virdant/target/lib build
 	@echo "########################################"
 
 # The standard entry point: Rust unit tests + the parallel test runner.
-# The runner discovers every test.toml in the tree.
-test: virdant/target/lib build
+# The runner discovers every test.toml in the tree.  Depends on the same
+# stamped targets as `make build`, so a no-change tree skips the
+# release build entirely and goes straight to running tests.  There is
+# deliberately no dev-profile workspace build: `cargo test` compiles
+# only the library (for its unit tests) and the test binaries; the one
+# test that spawns the `vir` dispatcher falls back to the release
+# build (see vir_value_companion_discovery).
+test: target/lib/.copied build/virdant/.staged
 	@echo "########################################"
 	@echo "RUNNING CARGO TESTS"
 	@echo "########################################"
 	@echo
-	# The debug build is needed for integration tests that spawn the
-	# companion binaries from the same directory (e.g. vir-value's
-	# companion-discovery test): `cargo test` only guarantees the test's
-	# own package's binary in the debug profile.
-	cargo build --workspace
 	cargo test
 	@echo
 	@echo

@@ -199,21 +199,31 @@ fn vir_value_companion_discovery() {
     // `-F` is not part of the companion flow).
     let dir = project_dir_with_manifest();
 
-    // Companion discovery scans `$PATH`; put this tree's build dir
-    // (where `vir-value` sits beside `vir`) at the front.
-    // `vir` is built into the same target/<profile> directory as
-    // `vir-value`; cargo only exposes `CARGO_BIN_EXE_*` for the test's
-    // own package, so locate it beside `vir-value`.
-    let exe_dir = Path::new(env!("CARGO_BIN_EXE_vir-value"))
-        .parent()
-        .unwrap()
-        .to_path_buf();
+    // Companion discovery scans `$PATH`; put the directory holding
+    // `vir` (with the `vir-*` companions beside it) at the front.
+    // `vir` is normally built into the same target/<profile> directory
+    // as `vir-value`, but cargo only exposes `CARGO_BIN_EXE_*` for the
+    // test's own package, and `cargo test` does not build workspace
+    // binaries — so fall back to the release build (`make test` runs
+    // after `make build`, which guarantees it exists).  `VIR` overrides
+    // both for ad-hoc runs.
+    let vir = std::env::var_os("VIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| {
+            let debug = Path::new(env!("CARGO_BIN_EXE_vir-value"))
+                .parent()
+                .unwrap()
+                .join("vir");
+            let release = Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../target/release/vir");
+            if debug.exists() { debug } else { release }
+        });
+    let exe_dir = vir.parent().unwrap().to_path_buf();
     let path = std::env::join_paths(
         std::iter::once(exe_dir.clone())
             .chain(std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default())),
     )
     .unwrap();
-    let vir = exe_dir.join("vir");
     let out = Command::new(&vir)
         .args(["value", "encode", "@Valid(0)", ":", "Valid[Word[8]]"])
         .current_dir(dir.path())
