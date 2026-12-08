@@ -37,29 +37,33 @@ module Tb;
         // After reset, out_sync should be 0
         if (out_sync !== 1'b0) $fatal(1, "After reset: out_sync should be 0");
 
-        // Drive inp_async high, wait 2 clocks, check out_sync follows
+        // Drive inp_async high, wait 3 clocks, check out_sync follows
         inp_async = 1;
         @(posedge clock);
         @(posedge clock);
-        if (out_sync !== 1'b1) $fatal(1, "Test 1: out_sync should be 1 after 2 clocks");
+        @(posedge clock);
+        if (out_sync !== 1'b1) $fatal(1, "Test 1: out_sync should be 1 after 3 clocks");
 
-        // Drive inp_async low, wait 2 clocks, check out_sync follows
+        // Drive inp_async low, wait 3 clocks, check out_sync follows
         inp_async = 0;
         @(posedge clock);
         @(posedge clock);
-        if (out_sync !== 1'b0) $fatal(1, "Test 2: out_sync should be 0 after 2 clocks");
+        @(posedge clock);
+        if (out_sync !== 1'b0) $fatal(1, "Test 2: out_sync should be 0 after 3 clocks");
 
         // Toggle high again
         inp_async = 1;
         @(posedge clock);
         @(posedge clock);
-        if (out_sync !== 1'b1) $fatal(1, "Test 3: out_sync should be 1 after 2 clocks");
+        @(posedge clock);
+        if (out_sync !== 1'b1) $fatal(1, "Test 3: out_sync should be 1 after 3 clocks");
 
         // Toggle low again
         inp_async = 0;
         @(posedge clock);
         @(posedge clock);
-        if (out_sync !== 1'b0) $fatal(1, "Test 4: out_sync should be 0 after 2 clocks");
+        @(posedge clock);
+        if (out_sync !== 1'b0) $fatal(1, "Test 4: out_sync should be 0 after 3 clocks");
 
         $display("DONE");
         $finish;
