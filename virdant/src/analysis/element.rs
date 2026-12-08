@@ -1315,7 +1315,7 @@ fn build_flat_analysis(builder: &mut Builder, moddef: SymbolId) -> FlatAnalysis 
     }
 
     if matches!(symboltable.symbol(moddef).kind(), SymbolKind::ModDef) {
-        match crate::analysis::platform::resolve_platform_for(builder, moddef) {
+        match builder.get_platform_for(moddef) {
             Ok(Some(platform_id)) => {
                 flat.platform = Some(platform_id);
                 let platform_ports =

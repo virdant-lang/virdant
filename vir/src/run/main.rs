@@ -125,10 +125,7 @@ fn run(location: &ProjectLocation, trace: &Option<String>, fps_no_cap: bool, fps
 
     // The top module's `for` clause selects the platform; `vir run`
     // simulates the `virt::Virt` and `virt::VirtVga` boards.
-    let mut builder = virdant::db::Builder::new(&db);
-    let platform_id = match virdant::analysis::platform::resolve_platform_for(
-        &mut builder, top_symbol.id())
-    {
+    let platform_id = match db.get_platform_for(top_symbol.id()) {
         Ok(Some(platform_id)) => platform_id,
         Ok(None) => {
             eprintln!("Top module '{top_name}' does not implement a platform (no `for` clause)");
@@ -139,6 +136,7 @@ fn run(location: &ProjectLocation, trace: &Option<String>, fps_no_cap: bool, fps
             std::process::exit(1);
         }
     };
+    let mut builder = virdant::db::Builder::new(&db);
     let platform_name = symboltable.symbol(platform_id).name().to_string();
     let fpga = virdant::analysis::platform::platform_fpga(&mut builder, platform_id);
     let board = match (platform_name.as_str(), fpga.as_deref().map(|f| f.as_bytes())) {

@@ -1057,8 +1057,7 @@ fn check_platform_noinitial(builder: &mut Builder, diagnostics: &mut Vec<Diagnos
         if item.kind() != SymbolKind::ModDef {
             continue;
         }
-        let platform_id = match crate::analysis::platform::resolve_platform_for(builder, item.id())
-        {
+        let platform_id = match builder.get_platform_for(item.id()) {
             Ok(Some(platform_id)) => platform_id,
             Ok(None) | Err(_) => continue,
         };

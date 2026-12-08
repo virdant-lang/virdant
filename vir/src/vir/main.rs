@@ -235,10 +235,7 @@ fn emit_manifest(args: &Args, db: &Db, builddir: &Path) {
     };
 
     // The top module's `for` clause selects the platform.
-    let mut builder = virdant::db::Builder::new(db);
-    let platform_id = match virdant::analysis::platform::resolve_platform_for(
-        &mut builder, top_symbol.id(),
-    ) {
+    let platform_id = match db.get_platform_for(top_symbol.id()) {
         Ok(Some(platform_id)) => platform_id,
         Ok(None) => {
             println!("Top module '{top_name}' implements no platform: skipped virmanifest.json");
@@ -250,6 +247,7 @@ fn emit_manifest(args: &Args, db: &Db, builddir: &Path) {
             return;
         }
     };
+    let mut builder = virdant::db::Builder::new(db);
     let platform_symbol = symboltable.symbol(platform_id);
     let platform_fqn = platform_symbol.fqn().to_string();
     let platform_name = platform_symbol.name().to_string();
@@ -512,10 +510,7 @@ fn plan_bitstream(args: &Args) -> BitstreamPlan {
     }
 
     // The top module's `for` clause selects the platform.
-    let mut builder = virdant::db::Builder::new(&db);
-    let platform_id = match virdant::analysis::platform::resolve_platform_for(
-        &mut builder, top_symbol.id())
-    {
+    let platform_id = match db.get_platform_for(top_symbol.id()) {
         Ok(Some(platform_id)) => platform_id,
         Ok(None) => {
             eprintln!("Top module '{top_name}' does not implement a platform (no `for` clause)");
@@ -526,6 +521,7 @@ fn plan_bitstream(args: &Args) -> BitstreamPlan {
             std::process::exit(1);
         }
     };
+    let mut builder = virdant::db::Builder::new(&db);
     let platform_name = symboltable.symbol(platform_id).name().to_string();
 
     // Defensive re-check: ports must exactly match the platform.

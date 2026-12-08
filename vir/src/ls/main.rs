@@ -21,10 +21,8 @@ use serde_json::json;
 
 use virdant::stdlib;
 use virdant::diagnostics::DiagnosticPayload;
-use virdant::analysis::platform::resolve_platform_for;
-use virdant::analysis::ports::Port;
-use virdant::common::{ComponentKind, DriverType, PortDir};
-use virdant::db::{Builder, Db};
+use virdant::common::{DriverType, PortDir};
+use virdant::db::Db;
 
 use vir_common::help_json;
 
@@ -724,34 +722,15 @@ fn missing_platform_ports_action(
         .resolve_item_in_package(item_name, package)?
         .clone();
 
-    let mut builder = Builder::new(db);
-    let platform_id = resolve_platform_for(&mut builder, moddef_symbol.id).ok()??;
-
-    let platform_ports = db.get_ports_of(platform_id);
-    // A module bound to a platform *inherits* its ports: the element
-    // analysis synthesizes them (`Element::synthetic`), so
-    // `get_ports_of(moddef)` already contains them even when the body
-    // is empty.  The quickfix must offer exactly the ports the module
-    // does not declare in its own body, so compare against declared
-    // (non-synthetic) port components instead.
-    let element_analysis = db.get_element_analysis(moddef_symbol.id);
-    let declared_port_paths: Vec<BString> = element_analysis.components().iter()
-        .filter_map(|&id| element_analysis.component(id))
-        .filter(|e|
-            !e.synthetic()
-            && matches!(e.component_kind(),
-                ComponentKind::Incoming
-                | ComponentKind::Outgoing
-                | ComponentKind::OutgoingWire
-                | ComponentKind::OutgoingReg
-                | ComponentKind::Bus)
-        )
-        .map(|e| element_analysis.path_string(e.id()))
-        .collect();
-    let missing: Vec<&Port> = platform_ports.iter()
-        .filter(|pp| !declared_port_paths.iter().any(|mp| mp == &pp.path))
-        .collect();
-    if missing.is_empty() { return None; }
+    // The `RequiredPorts` query computes exactly what this quickfix
+    // needs: the platform the module's `for` clause names, minus the
+    // ports the module declares in its own body (declared,
+    // non-synthetic ports — synthetic inherited ports don't count).
+    let requirement = db.get_required_ports(moddef_symbol.id);
+    let platform_id = requirement.platform?;
+    if requirement.missing.is_empty() {
+        return None;
+    }
 
     let platform_name = db.get_symboltable().symbol(platform_id).name.to_str_lossy().into_owned();
 
@@ -763,7 +742,7 @@ fn missing_platform_ports_action(
     let inner_indent_str = format!("{indent_str}    ");
 
     let mut new_text = String::new();
-    for port in &missing {
+    for port in &requirement.missing {
         let dir_kw = match port.dir {
             PortDir::Input => "incoming",
             PortDir::Output => "outgoing",
@@ -1199,8 +1178,8 @@ fn declare_platform_port_action(
         .resolve_item_in_package(item_name, package)?
         .clone();
 
-    let mut builder = Builder::new(db);
-    let platform_id = resolve_platform_for(&mut builder, moddef_symbol.id).ok()??;
+    let requirement = db.get_required_ports(moddef_symbol.id);
+    let platform_id = requirement.platform?;
     let platform_ports = db.get_ports_of(platform_id);
     let port = platform_ports
         .iter()

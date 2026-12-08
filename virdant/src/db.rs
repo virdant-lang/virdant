@@ -69,6 +69,8 @@ queries! {
     TypeIndex() -> Arc<TypeIndex>;
     Elaboration(top: SymbolId) -> Arc<Elaboration>;
     PortsOf(symbol_id: SymbolId) -> Arc<Vec<Port>>;
+    PlatformFor(symbol_id: SymbolId) -> Result<Option<SymbolId>, Diagnostic>;
+    RequiredPorts(symbol_id: SymbolId) -> Arc<crate::analysis::platform::PortRequirement>;
     StructFields(symbol_id: SymbolId) -> Vec<StructField>;
     SymbolReferences(symbol_id: SymbolId) -> Arc<Vec<crate::queries::symbol_references::SymbolReferenceEntry>>;
 }
@@ -119,6 +121,8 @@ impl Query {
             crate::types::signature::build_ctor_signature : CtorSignature(ctor_symbol_id);
             crate::analysis::elaboration::build_elaboration : Elaboration(top);
             crate::analysis::ports::build_ports_of : PortsOf(symbol_id);
+            crate::analysis::platform::build_platform_for : PlatformFor(symbol_id);
+            crate::analysis::platform::build_required_ports : RequiredPorts(symbol_id);
             crate::analysis::structs::build_struct_fields : StructFields(symbol_id);
             crate::queries::build_symbol_references : SymbolReferences(symbol_id);
         )
@@ -160,5 +164,7 @@ db_getter!(check : Check() -> Arc<Vec<Diagnostic>>);
 db_getter!(get_ctor_signature : CtorSignature(ctor_symbol_id: SymbolId) -> Arc<Signature>);
 db_getter!(get_elaboration : Elaboration(top: SymbolId) -> Arc<Elaboration>);
 db_getter!(get_ports_of : PortsOf(symbol_id: SymbolId) -> Arc<Vec<Port>>);
+db_getter!(get_platform_for : PlatformFor(symbol_id: SymbolId) -> Result<Option<SymbolId>, Diagnostic>);
+db_getter!(get_required_ports : RequiredPorts(symbol_id: SymbolId) -> Arc<crate::analysis::platform::PortRequirement>);
 db_getter!(get_struct_fields : StructFields(symbol_id: SymbolId) -> Vec<StructField>);
 db_getter!(get_symbol_references : SymbolReferences(symbol_id: SymbolId) -> Arc<Vec<crate::queries::symbol_references::SymbolReferenceEntry>>);

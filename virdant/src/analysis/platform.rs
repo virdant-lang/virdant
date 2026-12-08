@@ -296,7 +296,7 @@ fn period_value_to_f64(value: AnnotationValue) -> Option<f64> {
 ///   (`UnresolvedItem`) or a non-platform item (`ExpectedPlatform`).
 /// - `Ok(Some(platform_symbol_id))`: the clause resolved to a
 ///   platform.
-pub fn resolve_platform_for(
+fn resolve_platform_for(
     builder: &mut Builder,
     moddef_symbol_id: SymbolId,
 ) -> Result<Option<SymbolId>, Diagnostic> {
@@ -371,6 +371,76 @@ pub fn resolve_platform_for(
     Ok(Some(platform_symbol.id()))
 }
 
+/// The platform-port obligation of one module (`PlatformFor` query
+/// result): which platform its `for` clause resolved to, and which of
+/// that platform's ports the module must still declare itself.
+///
+/// A platform port counts as satisfied only when the module declares
+/// a port of that path in its own body — a declared (non-synthetic)
+/// element whose kind `is_port()`.  Synthetic ports (the platform
+/// ports `ElementAnalysis` inherits on the module's behalf) are
+/// excluded by construction, so `missing` is exactly the set of
+/// ports the "add missing platform ports" quickfix should offer.
+/// It is also the set `ElementAnalysis` will synthesize as synthetic
+/// elements, except that synthesis additionally skips `Bidir` and
+/// default-less `outgoing` ports (which cannot be synthesized).
+///
+/// `platform` is `None` — and `missing` empty — when the module has
+/// no `for` clause, is an `ext` mod, or its clause does not resolve;
+/// the resolution diagnostic itself is carried by `PlatformFor`.
+#[derive(Debug, Clone)]
+pub struct PortRequirement {
+    pub platform: Option<SymbolId>,
+    pub missing: Vec<Port>,
+}
+
+pub(crate) fn build_platform_for(
+    builder: &mut Builder,
+    moddef_symbol_id: SymbolId,
+) -> Result<Option<SymbolId>, Diagnostic> {
+    resolve_platform_for(builder, moddef_symbol_id)
+}
+
+pub(crate) fn build_required_ports(
+    builder: &mut Builder,
+    moddef_symbol_id: SymbolId,
+) -> std::sync::Arc<PortRequirement> {
+    let platform_id = match builder.get_platform_for(moddef_symbol_id) {
+        Ok(Some(platform_id)) => platform_id,
+        Ok(None) | Err(_) => {
+            return std::sync::Arc::new(PortRequirement {
+                platform: None,
+                missing: vec![],
+            })
+        }
+    };
+
+    let platform_ports = builder.get_ports_of(platform_id);
+    let element_analysis = builder.get_element_analysis(moddef_symbol_id);
+    let declared_port_paths: Vec<BString> = element_analysis
+        .components()
+        .iter()
+        .filter_map(|&id| element_analysis.component(id))
+        .filter(|element| {
+            !element.synthetic() && element.component_kind().is_port()
+        })
+        .map(|element| element_analysis.path_string(element.id()))
+        .collect();
+
+    let missing = platform_ports
+        .iter()
+        .filter(|platform_port| {
+            !declared_port_paths.iter().any(|path| path == &platform_port.path)
+        })
+        .cloned()
+        .collect::<Vec<Port>>();
+
+    std::sync::Arc::new(PortRequirement {
+        platform: Some(platform_id),
+        missing,
+    })
+}
+
 /// The exact port match for one module (Decision 5): every module port
 /// must have a same-name, same-direction, same-type platform port, and
 /// vice versa.
@@ -379,7 +449,7 @@ pub fn check_platform_ports_for(
     moddef_symbol_id: SymbolId,
     diagnostics: &mut Vec<Diagnostic>,
 ) {
-    let platform_id = match resolve_platform_for(builder, moddef_symbol_id) {
+    let platform_id = match builder.get_platform_for(moddef_symbol_id) {
         Ok(Some(platform_id)) => platform_id,
         Ok(None) => return,
         Err(diagnostic) => {
