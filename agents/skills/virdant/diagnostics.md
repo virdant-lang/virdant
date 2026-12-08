@@ -101,6 +101,11 @@ module's incoming clock ports. See ./driver-blocks.md and ./memory.md.
   has multiple Clock channels".
 * `` `r` cannot be `async`: registers and memories are clocked`` —
   `reg`/`outgoing reg`/`memory` may not be declared `async`.
+* `` `r` cannot be a register: Clock is not a storable type`` (same for
+  `Reset`) — a `reg` or `outgoing reg` may not be typed `Clock` or
+  `Reset`: registers store data, while clocks and resets are identities
+  wired through, never state.  Clock-typed *non*-registers (`incoming`
+  clock ports, wires, socket channels) remain the way clocks flow.
 * ``Instance `link` of a clockless module is used on both clocked by `clk_a`
   and clocked by `clk_b`; a clockless module resolves to a single domain per
   instantiation`` — a clock-polymorphic (zero-clock, no `async`) instance

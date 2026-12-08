@@ -578,6 +578,20 @@ pub(crate) fn build_component_analysis(builder: &mut Builder, moddef: SymbolId) 
                     None
                 };
 
+                // A register cannot store a `Clock` or `Reset`: those
+                // are identities wired through, never state.
+                if matches!(component.kind, ComponentKind::Reg | ComponentKind::OutgoingReg)
+                    && matches!(typ.as_ref(), Some(Type::Clock) | Some(Type::Reset))
+                {
+                    component_analysis.diagnostics.push(Diagnostic::new(
+                        typ_node.region(),
+                        diagnostics::UnstorableRegType {
+                            component: path.clone().into(),
+                            typ: typ.as_ref().unwrap().to_string().into(),
+                        },
+                    ));
+                }
+
                 let flow = match component.kind {
                     ComponentKind::Incoming => Flow::Source,
                     ComponentKind::Outgoing => Flow::Sink,

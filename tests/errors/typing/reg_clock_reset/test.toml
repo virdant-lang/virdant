@@ -1,0 +1,4 @@
+kind = "check"
+expect = "error"
+description = "A `reg` or `outgoing reg` cannot be typed `Clock` or `Reset`: registers store data, while clocks and resets are identities wired through, never state."
+filecheck = "src/reg_clock_reset.vir"

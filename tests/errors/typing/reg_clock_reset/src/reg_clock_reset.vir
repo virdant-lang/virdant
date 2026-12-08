@@ -1,0 +1,41 @@
+// A `reg` or `outgoing reg` cannot be typed `Clock` or `Reset`:
+// registers store data, while clocks and resets are identities wired
+// through, never state.  Non-register components may be Clock-typed
+// freely (clock ports, wires, socket channels).
+
+// CHECK: `clock_reg` cannot be a register: Clock is not a storable type
+pub mod RegClock {
+    incoming clock : Clock
+
+    reg clock_reg : Clock {
+        it <= clock
+    }
+
+    unused clock_reg
+}
+
+// CHECK: `reset_stage` cannot be a register: Reset is not a storable type
+pub mod OutgoingRegReset {
+    incoming clock : Clock
+    incoming rst : Reset
+
+    outgoing reg reset_stage : Reset {
+        it <= rst
+    }
+
+    unused reset_stage
+}
+
+// Clock-typed non-registers are legal: this module checks clean.
+pub mod ClockPassthrough {
+    incoming clock : Clock
+
+    outgoing clk_out : Clock dependson clock {
+        it := clock
+    }
+}
+
+// CHECK: FAILED with
+// CHECK: 2 ERROR
+// CHECK-NOT: WARNING
+// CHECK: Check failed

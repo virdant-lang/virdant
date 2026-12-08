@@ -78,6 +78,10 @@ pub enum DiagnosticPayload {
     /// A clocked component (`reg`, `outgoing reg`, `memory`) was
     /// declared `async`.
     AsyncRegister(AsyncRegister),
+    /// A `reg` or `outgoing reg` was declared with a `Clock` or `Reset`
+    /// type.  Registers store data; clocks and resets are identities
+    /// wired through, never state.
+    UnstorableRegType(UnstorableRegType),
     /// A flexible module instance is used on two different clock domains.
     FlexibleInstanceClockConflict(FlexibleInstanceClockConflict),
     /// A driver's expression (or an enclosing `when` guard, or an
@@ -496,6 +500,15 @@ pub struct MissingDomainClause {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AsyncRegister {
     pub component: BString,
+}
+
+/// A `reg` or `outgoing reg` carries a `Clock` or `Reset` type, which
+/// is never legal: registers store data, and clocks/resets are
+/// identities that are wired through, not state.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UnstorableRegType {
+    pub component: BString,
+    pub typ: BString,
 }
 
 /// A submodule instance of a clockless ("flexible") module is used on
@@ -1177,6 +1190,12 @@ impl Diagnostic {
                     d.component,
                 ).into()
             }
+            DiagnosticPayload::UnstorableRegType(d) => {
+                format!(
+                    "`{}` cannot be a register: {} is not a storable type",
+                    d.component, d.typ,
+                ).into()
+            }
             DiagnosticPayload::FlexibleInstanceClockConflict(d) => {
                 format!(
                     "Instance `{}` of a clockless module is used on both {} and {}; a clockless module resolves to a single domain per instantiation",
@@ -1694,6 +1713,7 @@ impl Diagnostic {
             DiagnosticPayload::DomainMismatch(_) => "DomainMismatch",
             DiagnosticPayload::MissingDomainClause(_) => "MissingDomainClause",
             DiagnosticPayload::AsyncRegister(_) => "AsyncRegister",
+            DiagnosticPayload::UnstorableRegType(_) => "UnstorableRegType",
             DiagnosticPayload::FlexibleInstanceClockConflict(_) => "FlexibleInstanceClockConflict",
             DiagnosticPayload::DriverDomainMismatch(_) => "DriverDomainMismatch",
             DiagnosticPayload::ConditionalClockDriver(_) => "ConditionalClockDriver",
@@ -1888,6 +1908,6 @@ from_diagnostic! {
     TypeArgKind, UnknownKind,
     CtorRequiresArgs, PatCtorArity, PatternAscriptionMismatch, ExtModGenerics, NotPub, ReferencedWhileNotPub, PlatformNotPub, UnusedNonPub, TypeNotPub, TopNotPub, TopGenerics, SocketConnectMismatch,
     UnusedImport,
-    DomainMismatch, MissingDomainClause, AsyncRegister, DriverDomainMismatch,
+    DomainMismatch, MissingDomainClause, AsyncRegister, UnstorableRegType, DriverDomainMismatch,
     FlexibleInstanceClockConflict,
 }
