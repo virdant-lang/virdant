@@ -1917,7 +1917,7 @@ fn references_json(project: &Project, symbol: &virdant::analysis::symbols::Symbo
         .into_iter()
         .map(|reference| {
             let mut value = queries::location_json(project, reference.location);
-            value["kind"] = json!(reference.kind);
+            value["kind"] = json!(queries::kind_label(reference.kind));
             value
         })
         .collect()

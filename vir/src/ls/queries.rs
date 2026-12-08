@@ -32,7 +32,7 @@ pub use hover::hover_at;
 pub use location::{location_json, span_json};
 pub use name::{NameResolution, resolve_name};
 pub use project::Project;
-pub use references::references;
+pub use references::{kind_label, references};
 pub use symbol_at::resolve_symbol_at;
 pub use symbols::symbols;
 pub use type_of::typeof_at;

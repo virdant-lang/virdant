@@ -69,6 +69,7 @@ queries! {
     Elaboration(top: SymbolId) -> Arc<Elaboration>;
     PortsOf(symbol_id: SymbolId) -> Arc<Vec<Port>>;
     StructFields(symbol_id: SymbolId) -> Vec<StructField>;
+    SymbolReferences(symbol_id: SymbolId) -> Arc<Vec<crate::queries::symbol_references::SymbolReferenceEntry>>;
 }
 
 impl Query {
@@ -117,6 +118,7 @@ impl Query {
             crate::analysis::elaboration::build_elaboration : Elaboration(top);
             crate::analysis::ports::build_ports_of : PortsOf(symbol_id);
             crate::analysis::structs::build_struct_fields : StructFields(symbol_id);
+            crate::queries::build_symbol_references : SymbolReferences(symbol_id);
         )
     }
 }
@@ -156,3 +158,4 @@ db_getter!(get_ctor_signature : CtorSignature(ctor_symbol_id: SymbolId) -> Arc<S
 db_getter!(get_elaboration : Elaboration(top: SymbolId) -> Arc<Elaboration>);
 db_getter!(get_ports_of : PortsOf(symbol_id: SymbolId) -> Arc<Vec<Port>>);
 db_getter!(get_struct_fields : StructFields(symbol_id: SymbolId) -> Vec<StructField>);
+db_getter!(get_symbol_references : SymbolReferences(symbol_id: SymbolId) -> Arc<Vec<crate::queries::symbol_references::SymbolReferenceEntry>>);
