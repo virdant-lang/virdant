@@ -12,7 +12,7 @@ use crate::syntax::ast::AstNode;
 use crate::syntax::payload::AstNodePayload;
 use crate::types::Type;
 
-pub(crate) fn item_is_pub(builder: &mut Builder, symbol: &Symbol) -> bool {
+fn item_is_pub(builder: &mut Builder, symbol: &Symbol) -> bool {
     let location = symbol.location();
     let parsing = builder.get_parsing(location.package());
     let node = parsing.ast_node(location.ast_node_id());

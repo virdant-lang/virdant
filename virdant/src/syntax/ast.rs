@@ -1024,7 +1024,7 @@ pub enum AnnotationValue {
 
 /// Strips the surrounding double quotes from a `Str` token's interned
 /// span (`Str` values keep their quotes as written in the source).
-pub(crate) fn unquote(s: &BStr) -> BString {
+fn unquote(s: &BStr) -> BString {
     let s = s.as_bytes();
     let s = s.strip_prefix(b"\"").unwrap_or(s);
     let s = s.strip_suffix(b"\"").unwrap_or(s);
@@ -1034,7 +1034,7 @@ pub(crate) fn unquote(s: &BStr) -> BString {
 /// Interprets an annotation argument expression as an `AnnotationValue`,
 /// if it is a literal (`Nat`/`Word`/`Str`/`true`/`false`).  Any other
 /// expression form (references, calls, binops, etc.) yields `None`.
-pub(crate) fn annotation_arg_value(node: &AstNode<'_>, parsing: &Parsing) -> Option<AnnotationValue> {
+fn annotation_arg_value(node: &AstNode<'_>, parsing: &Parsing) -> Option<AnnotationValue> {
     match node.payload() {
         AstNodePayload::ExprWordLit(lit) => {
             let literal = parsing.string(lit.literal).to_str_lossy();

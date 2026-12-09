@@ -18,14 +18,14 @@ macro_rules! queries {
             $query:ident($($arg:ident : $typ:path),*) -> $ret:path;)*
     ) => {
         #[derive(Clone, Debug, PartialEq, Eq, Hash)]
-        pub(crate) enum Query {
+        enum Query {
             $(
                 $query($($typ),*),
             )*
         }
 
         #[derive(Clone, Debug)]
-        pub(crate) enum QueryResult {
+        enum QueryResult {
             $(
                 $query($ret),
             )*

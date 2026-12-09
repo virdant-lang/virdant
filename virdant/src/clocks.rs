@@ -117,7 +117,7 @@ impl Clocking {
     /// The domain of a reference to `component`: `Constant` when the
     /// component is provably constant, its declared/inferred domain
     /// otherwise.
-    pub(crate) fn constant_or_component_domain(&self, id: ElementId) -> Option<Domain> {
+    fn constant_or_component_domain(&self, id: ElementId) -> Option<Domain> {
         if self.constant_components.contains(&id) {
             Some(Domain::Constant)
         } else {
@@ -143,14 +143,14 @@ impl Clocking {
     /// Records that a node has no domain (uninferable or unchecked).
     /// Like [`Clocking::annotate`], this is reached at most once per
     /// node: `infer` consults the memo table first.
-    pub(crate) fn annotate_unknown(&mut self, node_id: AstNodeId) {
+    fn annotate_unknown(&mut self, node_id: AstNodeId) {
         self.domains.insert(node_id, None);
     }
 
     /// Renders a domain for a diagnostic, resolving a concrete clock
     /// class to its canonical source's path.  An abstract clock
     /// variable cannot be resolved: it renders as `<?clock?>`.
-    pub(crate) fn render_domain(&self, domain: &Domain) -> BString {
+    fn render_domain(&self, domain: &Domain) -> BString {
         match domain {
             Domain::Sync(clock) => {
                 let path = clock
@@ -164,14 +164,14 @@ impl Clocking {
         }
     }
 
-    pub(crate) fn element_analysis(&self) -> &ElementAnalysis {
+    fn element_analysis(&self) -> &ElementAnalysis {
         &self.element_analysis
     }
 
     /// The clock domain of a component in this module's view: the
     /// submodule-bound domain for a submodule-owned component (see
     /// `submodule_domains`), else the component's declared domain.
-    pub(crate) fn component_domain(&self, id: ElementId) -> Option<Domain> {
+    fn component_domain(&self, id: ElementId) -> Option<Domain> {
         self.submodule_domains
             .get(&id)
             .cloned()

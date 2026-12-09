@@ -28,7 +28,7 @@ use crate::syntax::payload::AstNodePayload;
 /// to a bound name inside the `let`'s body contribute edges to the
 /// binding's references instead of the name itself (which is not a
 /// component).
-pub(crate) type LetEnv = IndexMap<BString, Vec<ElementId>>;
+type LetEnv = IndexMap<BString, Vec<ElementId>>;
 
 /// A dependency graph over the signals of a single module.
 #[derive(Debug, Clone)]

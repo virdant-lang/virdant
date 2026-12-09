@@ -387,7 +387,7 @@ pub struct SocketChannelDecl {
 }
 
 /// Read a socketdef's channel declarations: `(dir, name, raw entries)`.
-pub(crate) fn socketdef_channel_decls(
+fn socketdef_channel_decls(
     builder: &mut Builder,
     socketdef: &Symbol,
 ) -> Vec<SocketChannelDecl> {

@@ -218,7 +218,7 @@ impl Value {
     /// indexing: `x[hi..lo]` has `hi` exclusive).  Panics if `lo > hi`
     /// or `hi > width`.  The result is a fresh [`BitPat`]; wrap it back
     /// into a `Value` with [`Value::new`].
-    pub(crate) fn slice(&self, lo: u16, hi: u16) -> BitPat {
+    fn slice(&self, lo: u16, hi: u16) -> BitPat {
         assert!(lo <= hi, "Value::slice: lo > hi");
         assert!(hi <= self.width(), "Value::slice: hi out of range");
         match &self.0 {
@@ -229,7 +229,7 @@ impl Value {
 
     /// True when the value's bits equal `other`'s (which must have the
     /// same width; unequal widths compare unequal).
-    pub(crate) fn bits_eq(&self, other: &BitPat) -> bool {
+    fn bits_eq(&self, other: &BitPat) -> bool {
         if self.width() != other.width() {
             return false;
         }
@@ -264,7 +264,7 @@ impl Value {
 /// `IndexMap::insert` is last-write-wins).
 #[derive(Clone, Debug)]
 pub struct Context {
-    pub(crate) layouts: TypeLayoutIndex,
+    layouts: TypeLayoutIndex,
     context: IndexMap<Referent, Value>,
     /// Memory words keyed by the memory's referent, for `mem[dyn i]` /
     /// `mem[c]` reads.  Cheap `Arc` clones of the
@@ -285,14 +285,14 @@ impl Context {
     /// The words of the memory referenced by `referent`, if it is one
     /// (a read of `mem[...]` consults these; the memory's scalar
     /// `Context` value is only a change-detection version counter).
-    pub(crate) fn memory_words(&self, referent: &Referent) -> Option<&std::sync::Arc<Vec<Value>>> {
+    fn memory_words(&self, referent: &Referent) -> Option<&std::sync::Arc<Vec<Value>>> {
         self.memories.get(referent)
     }
 
     /// Bind a memory's words to its referent (used when building an
     /// evaluation context for a component whose expressions read the
     /// memory).
-    pub(crate) fn insert_memory(&mut self, referent: Referent, words: std::sync::Arc<Vec<Value>>) {
+    fn insert_memory(&mut self, referent: Referent, words: std::sync::Arc<Vec<Value>>) {
         self.memories.insert(referent, words);
     }
 

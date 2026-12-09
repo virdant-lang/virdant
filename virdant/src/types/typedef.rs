@@ -106,7 +106,7 @@ pub(crate) fn params_of_item(builder: &mut Builder, symbol: &Symbol) -> Vec<Type
 /// Check the number of written type arguments against the def's
 /// parameter list, reporting `TypeArgCount` at `region` on mismatch.
 /// Returns true when the count matches.
-pub(crate) fn check_arg_count(
+fn check_arg_count(
     params_len: usize,
     actual: usize,
     def_name: &BStr,
@@ -129,7 +129,7 @@ pub(crate) fn check_arg_count(
 
 /// Report the `TypeArgKind` mismatch for one argument: a `Type`-kind
 /// parameter given a `Nat` literal.
-pub(crate) fn type_arg_kind_error(
+fn type_arg_kind_error(
     arg: &AstNode<'_>,
     def_name: &BStr,
     param_name: &BStr,
@@ -151,7 +151,7 @@ pub(crate) fn type_arg_kind_error(
 /// Interpret `arg` as a `Nat`-kind type argument, emitting the
 /// kind-mismatch diagnostic when a type was written instead, or the
 /// value-parse diagnostic when the literal is malformed.
-pub(crate) fn nat_arg_value(
+fn nat_arg_value(
     arg: &AstNode<'_>,
     def_name: &BStr,
     param_name: &BStr,

@@ -79,7 +79,7 @@ pub(crate) fn type_width<C: WidthCtx>(ctx: &mut C, typ: &Type) -> Width {
 /// * struct: sum of the field widths
 /// * enum: the tag width (the enum's declared width) + widest payload,
 ///   which is 0 for enums whose enumerants carry no parameters
-pub(crate) fn usual_width<C: WidthCtx>(ctx: &mut C, symbol_id: SymbolId, args: &[Type]) -> Width {
+fn usual_width<C: WidthCtx>(ctx: &mut C, symbol_id: SymbolId, args: &[Type]) -> Width {
     let typedef = ctx.typedef(symbol_id);
     match typedef.kind {
         crate::common::TypeScheme::UnionDef => {
@@ -121,7 +121,7 @@ pub(crate) fn usual_width<C: WidthCtx>(ctx: &mut C, symbol_id: SymbolId, args: &
 
 /// The width of the tag of an enum type: the enum's declared width if
 /// given, else one bit per enumerant (the one-hot default).
-pub(crate) fn enum_tag_width<C: WidthCtx>(ctx: &mut C, symbol_id: SymbolId, typedef: &TypeDef) -> Width {
+fn enum_tag_width<C: WidthCtx>(ctx: &mut C, symbol_id: SymbolId, typedef: &TypeDef) -> Width {
     if let Some(width) = typedef.width {
         width
     } else {
@@ -140,7 +140,7 @@ fn slots_of<C: WidthCtx>(ctx: &mut C, symbol_id: SymbolId) -> Vec<SymbolId> {
 
 /// The summed width of one ctor's (or payload enumerant's) parameter
 /// types, with the def's generic parameters substituted by `args`.
-pub(crate) fn slot_payload_width<C: WidthCtx>(ctx: &mut C, slot: SymbolId, args: &[Type]) -> Width {
+fn slot_payload_width<C: WidthCtx>(ctx: &mut C, slot: SymbolId, args: &[Type]) -> Width {
     let sig = ctx.ctor_signature(slot);
     sig.parameters
         .iter()

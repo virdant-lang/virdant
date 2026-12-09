@@ -73,15 +73,15 @@ impl ElementPath {
             && self.0[..prefix.0.len()] == prefix.0[..]
     }
 
-    pub(crate) fn last(&self) -> Option<&BStr> {
+    fn last(&self) -> Option<&BStr> {
         self.0.last().map(|segment| segment.as_bstr())
     }
 
-    pub(crate) fn push(&mut self, segment: BString) {
+    fn push(&mut self, segment: BString) {
         self.0.push(segment);
     }
 
-    pub(crate) fn from_names(segments: Vec<BString>) -> ElementPath {
+    fn from_names(segments: Vec<BString>) -> ElementPath {
         ElementPath(segments)
     }
 }

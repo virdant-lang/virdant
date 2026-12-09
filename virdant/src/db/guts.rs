@@ -49,7 +49,7 @@ impl<'d> Builder<'d> {
         }
     }
 
-    pub(crate) fn get(&mut self, query: Query, location: std::panic::Location<'static>) -> QueryResult {
+    pub(super) fn get(&mut self, query: Query, location: std::panic::Location<'static>) -> QueryResult {
         self.deps.insert(query.clone());
         let cached_val = self.db.get_or_build(query, location);
         cached_val.val

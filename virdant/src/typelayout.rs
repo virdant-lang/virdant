@@ -118,7 +118,7 @@ impl TypeInterner {
 /// Intern `typ` and, recursively, every type embedded in its `Usual`
 /// argument list (including primitive argument types, which `seed_type`
 /// alone does not reach).
-pub(crate) fn intern_all(typ: &Type, types: &mut TypeInterner) {
+fn intern_all(typ: &Type, types: &mut TypeInterner) {
     types.intern(typ);
     if let Type::Usual(_, args) = typ {
         for arg in args {
@@ -159,7 +159,7 @@ pub struct TypeLayoutIndex {
 
 /// The bit width of `typ`, given the layout map.  `Type::Param` is
 /// generic and never appears in mono artifacts; it yields 0.
-pub(crate) fn layout_width(layouts: &IndexMap<Type, TypeLayout>, typ: &Type) -> Width {
+fn layout_width(layouts: &IndexMap<Type, TypeLayout>, typ: &Type) -> Width {
     match typ {
         Type::Bit | Type::Clock | Type::Reset => 1,
         Type::Word(w) => *w,
