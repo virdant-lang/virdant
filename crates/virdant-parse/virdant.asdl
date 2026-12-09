@@ -1,0 +1,394 @@
+module virdant {
+
+bool = False | True
+
+package = Package(
+    string? doc,
+    package_stmt* stmts,
+)
+
+package_stmt =
+    Import(
+        identifier package,
+    )
+    | Item(
+        item item,
+    )
+
+item =
+    ModDef(
+        identifier name,
+        bool is_pub,
+        bool is_ext,
+        bool is_builtin,
+        string? doc,
+        annotation* annotations,
+        ofness? ofness,
+        generics? params,
+        stmt* stmts,
+    )
+    | StructDef(
+        identifier name,
+        bool is_pub,
+        bool is_builtin,
+        string? doc,
+        annotation* annotations,
+        generics? params,
+        field* fields,
+    )
+    | UnionDef(
+        identifier name,
+        bool is_pub,
+        bool is_builtin,
+        string? doc,
+        annotation* annotations,
+        generics? params,
+        ctor* ctors,
+    )
+    | EnumDef(
+        identifier name,
+        bool is_pub,
+        bool is_builtin,
+        string? doc,
+        annotation* annotations,
+        generics? params,
+        enumerant* enumerants,
+    )
+    | BuiltinDef(
+        identifier name,
+        bool is_pub,
+        string? doc,
+        annotation* annotations,
+        generics? params,
+    )
+    | SocketDef(
+        identifier name,
+        bool is_pub,
+        bool is_builtin,
+        string? doc,
+        annotation* annotations,
+        generics? params,
+        channel* channels,
+    )
+    | Platform(
+        identifier name,
+        bool is_pub,
+        bool is_builtin,
+        string? doc,
+        annotation* annotations,
+        stmt* components,
+    )
+
+field = Field(
+    identifier name,
+    string? doc,
+    annotation* annotations,
+    type typ,
+)
+
+ctor = Ctor(
+    identifier name,
+    string? doc,
+    annotation* annotations,
+    param* params,
+)
+
+enumerant = Enumerant(
+    identifier name,
+    string? doc,
+    annotation* annotations,
+    param* params,
+    expr? value,
+)
+
+param = Param(
+    identifier name,
+    string? doc,
+    annotation* annotations,
+    type typ,
+)
+
+annotation = Annotation(
+    identifier name,
+    expr* args,
+)
+
+channel = Channel(
+    channel_dir dir,
+    identifier name,
+    type typ,
+    on_clause? on,
+    path* dependson,
+    string? doc,
+    annotation* annotations,
+)
+
+channel_dir = In | Out
+
+on_clause =
+    Clock(
+        expr clock,
+    )
+    | Async
+
+generics = Generics(
+    kind_param* params,
+)
+
+kind_param = KindParam(
+    identifier name,
+    identifier kind,
+)
+
+type_args = TypeArgs(
+    generic_arg* args,
+)
+
+generic_arg =
+    NatArg(
+        int value,
+    )
+    | TypeArg(
+        type typ,
+    )
+
+type = Type(
+    ofness ofness,
+    type_args? args,
+)
+
+ofness = Ofness(
+    identifier? package,
+    identifier name,
+)
+
+component_kind = Incoming | Outgoing | Wire | OutgoingWire | Reg |
+                 OutgoingReg | Bus | Net | Memory
+
+stmt =
+    Component(
+        component_kind kind,
+        identifier name,
+        expr? depth,
+        type typ,
+        on_clause? on,
+        path* dependson,
+        expr? default,
+        block? body,
+        string? doc,
+        annotation* annotations,
+    )
+    | Driver(
+        path target,
+        driver_op op,
+        expr rhs,
+    )
+    | IndexedDriver(
+        path target,
+        index index,
+        driver_op op,
+        expr rhs,
+    )
+    | Instance(
+        identifier name,
+        ofness ofness,
+        type_args? args,
+        block? body,
+        string? doc,
+        annotation* annotations,
+    )
+    | SocketInst(
+        identifier name,
+        socket_role role,
+        ofness ofness,
+        type_args? args,
+        block? body,
+        where_item* wheres,
+        string? doc,
+        annotation* annotations,
+    )
+    | Unused(
+        path target,
+    )
+    | Initial(
+        path target,
+        expr value,
+    )
+    | OnRegion(
+        expr clock,
+        block body,
+    )
+    | IfStmt(
+        if node,
+    )
+    | MatchStmt(
+        match node,
+    )
+    | LetStmt(
+        let node,
+    )
+
+driver_op = Cont | Latch | WeakCont | WeakLatch | BidirCont | WeakBidirCont
+
+index =
+    Const(
+        int value,
+    )
+    | Dyn(
+        expr expr,
+    )
+
+socket_role = Forward | Reverse
+
+where_item = WhereItem(
+    path carrier,
+    path* dependson,
+)
+
+block = Block(
+    stmt* stmts,
+    expr? result,
+)
+
+arm_body =
+    ArmBlock(
+        block block,
+    )
+    | Value(
+        expr value,
+    )
+
+arm = Arm(
+    expr? guard,
+    arm_body body,
+)
+
+match_arm = MatchArm(
+    pat pattern,
+    arm_body body,
+)
+
+let_binding = LetBinding(
+    identifier name,
+    type? typ,
+    expr value,
+)
+
+if = If(
+    arm* arms,
+)
+
+match = Match(
+    expr subject,
+    match_arm* arms,
+)
+
+let = Let(
+    let_binding* bindings,
+    arm_body body,
+)
+
+expr =
+    BinOp(
+        binop op,
+        expr lhs,
+        expr rhs,
+    )
+    | UnOp(
+        unop op,
+        expr operand,
+    )
+    | IfExpr(
+        if node,
+    )
+    | MatchExpr(
+        match node,
+    )
+    | LetExpr(
+        let node,
+    )
+    | Call(
+        ofness fn,
+        expr* args,
+    )
+    | ExprCtor(
+        identifier ctor,
+        expr* args,
+    )
+    | ExprEnumerant(
+        identifier enumerant,
+    )
+    | ExprField(
+        expr target,
+        identifier field,
+    )
+    | ExprIndex(
+        expr target,
+        index index,
+    )
+    | ExprSlice(
+        expr target,
+        int hi,
+        int lo,
+    )
+    | ExprStruct(
+        assign* assigns,
+        expr? value,
+    )
+    | Ascribe(
+        expr value,
+        type typ,
+    )
+    | Tap(
+        path target,
+    )
+    | Reference(
+        path path,
+    )
+    | WordLit(
+        string literal,
+    )
+    | BitLit(
+        bool value,
+    )
+    | StrLit(
+        string value,
+    )
+    | Hole
+    | Dontcare
+
+binop = And | Or | Xor | Lt | Lte | Gt | Gte | Eq | Neq |
+        Add | Sub | AddCarry | SubBorrow | BitAnd | BitOr | BitXor
+
+unop = Neg | Inv | Not
+
+pat =
+    PatCtor(
+        identifier name,
+        pat* args,
+    )
+    | PatEnumerant(
+        identifier name,
+    )
+    | PatIdent(
+        identifier name,
+        type? typ,
+    )
+    | PatWordLit(
+        string literal,
+    )
+    | PatBitLit(
+        bool value,
+    )
+    | PatDontcare
+
+assign = Assign(
+    identifier name,
+    expr value,
+)
+
+path = Path(
+    identifier* segments,
+)
+
+}

@@ -1,0 +1,11 @@
+[package]
+name = "virdant-parse"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+bstr = "1.14.0"
+clap = { version = "4.5.46", features = ["derive"] }
+indexmap = "2.14.2"
+lalrpop = "0.23.2"
+logos = "0.16.2"

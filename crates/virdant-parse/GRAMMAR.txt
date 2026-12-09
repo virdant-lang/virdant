@@ -1,0 +1,399 @@
+Package := DocBang? PackageStmt*
+
+PackageStmt :=
+      PackageImport
+    | Item
+
+PackageImport := "import" Ident
+
+DocString := ("DocComment")+
+
+DocBang := ("DocBang")+
+
+Annotations := Annotation*
+
+Annotation :=
+      "@" Ident "(" ArgList? ")"
+    | "@" Ident
+
+Item :=
+      ModDef
+    | StructDef
+    | UnionDef
+    | EnumDef
+    | BuiltinDef
+    | SocketDef
+    | PlatformDef
+
+ModDef := DocString? Annotations "pub"? "ext"? "builtin"? "mod" Ident ForClause? Generics? "{" ModDefStmt* "}"
+
+ForClause := "for" Ofness
+
+StructDef := DocString? Annotations "pub"? "builtin"? "struct" "type" Ident Generics? "{" StructDefStmt* "}"
+
+PlatformDef := DocString? Annotations "pub"? "builtin"? "platform" Ident "{" PlatformStmt* "}"
+
+PlatformStmt := ModDefStmtComponent
+
+StructDefStmt := DocString? Annotations Ident ":" Type
+
+UnionDef := DocString? Annotations "pub"? "builtin"? "union" "type" Ident Generics? "{" UnionDefStmt* "}"
+
+UnionDefStmt := DocString? Annotations Ident ParamList?
+
+ParamList := "(" Params? ")"
+
+Params :=
+      Param
+    | Params "," Param
+
+Param := DocString? Annotations Ident ":" Type
+
+GenericsParams := "[" GenericsArgList "]"
+
+GenericsArgList := (GenericsArg ",")* GenericsArg
+
+GenericsArg :=
+      Nat
+    | Type
+
+Generics := "[" KindParamList "]"
+
+KindParamList := (KindParam ",")* KindParam
+
+KindParam := Ident ":" Kind
+
+EnumDef := DocString? Annotations "pub"? "builtin"? "enum" "type" Ident Generics? "{" EnumDefStmt* "}"
+
+EnumDefStmt :=
+      DocString? Annotations Ident "=" Expr
+    | DocString? Annotations Ident ParamList?
+    | DocString? Annotations Ident ParamList "=" Expr
+
+BuiltinDef := DocString? Annotations "pub"? "builtin" "type" Ident Generics? "{" "}"
+
+SocketDef := DocString? Annotations "pub"? "builtin"? "socket" Ident Generics? "{" SocketDefStmt* "}"
+
+SocketDefStmt :=
+      DocString? Annotations "outgoing" Ident ":" Type OnClause? DependsonList?
+    | DocString? Annotations "incoming" Ident ":" Type OnClause? DependsonList?
+
+DependsonList := "dependson" DependsonPathList
+
+DependsonPathList := (Path ",")* Path
+
+ModDefStmtCore :=
+      ModDefStmtComponent
+    | ModDefStmtMemory
+    | ModDefStmtDriver
+    | ModDefStmtIndexedDriver
+    | ModDefStmtInstance
+    | ModDefStmtSocket
+    | ModDefStmtUnused
+    | ModDefStmtInitial
+
+ModDefStmt :=
+      ModDefStmtCore
+    | If
+    | Match
+    | Let
+
+Let :=
+      "let" LetBindingList ArmBlock
+    | "let" LetBindingList "=>" Expr
+    | "let" LetBindingList If
+    | "let" LetBindingList Match
+
+LetBindingList :=
+      LetBinding
+    | LetBindingList "," LetBinding
+
+LetBinding :=
+      Ident ":" Type "=" Expr
+    | Ident "=" Expr
+
+ModDefStmtComponent := DocString? Annotations ComponentKind Ident ":" Type OnClause? DependsonList? DefaultClause? ItBlock?
+
+ComponentKind :=
+      "incoming"
+    | "outgoing"
+    | "bus"
+    | "net"
+    | "outgoing" "wire"
+    | "outgoing" "reg"
+    | "wire"
+    | "reg"
+
+OnClause :=
+      "on" Expr
+    | "async"
+
+ModDefStmtMemory := DocString? Annotations "memory" Ident "[" Expr "]" ":" Type OnClause? MemoryBlock?
+
+DefaultClause := "default" Expr
+
+ModDefStmtDriver :=
+      Path ":=" Expr
+    | Path "<=" Expr
+    | Path "#=" Expr
+    | Path "#-" Expr
+    | Path "#=#" Path
+    | Path ":=:" Path
+
+ModDefStmtIndexedDriver :=
+      Path "[" "dyn" Expr "]" "<=" Expr
+    | Path "[" "dyn" Expr "]" ":=" Expr
+    | Path "[" Nat "]" "<=" Expr
+    | Path "[" Nat "]" ":=" Expr
+
+ModDefStmtInstance := DocString? Annotations "mod" Ident "of" Ofness GenericsParams? ItBlock?
+
+ItBlock := ModDefStmtBlock
+
+ForwardKw := "forward"
+
+ReverseKw := "reverse"
+
+ModDefStmtSocket :=
+      DocString? Annotations ForwardKw "socket" Ident "of" Ofness GenericsParams? ItBlock? WhereClause?
+    | DocString? Annotations ReverseKw "socket" Ident "of" Ofness GenericsParams? ItBlock? WhereClause?
+    | DocString? Annotations ForwardKw "socket" Ident "of" Ofness GenericsParams? WhereClause ItBlock
+    | DocString? Annotations ReverseKw "socket" Ident "of" Ofness GenericsParams? WhereClause ItBlock
+
+WhereClause := WhereClauseList
+
+WhereClauseList := ("where" WhereClauseItem)* ("where" WhereClauseItem)
+
+WhereClauseItem := Path DependsonList
+
+If := "if" "{" IfArm* "}"
+
+IfArm :=
+      "when" Expr "=>" Expr
+    | "when" Expr ArmBlock
+    | "when" Expr If
+    | "when" Expr Match
+    | "when" Expr Let
+    | "else" "=>" Expr
+    | "else" ArmBlock
+    | "else" If
+    | "else" Match
+    | "else" Let
+
+Match := "match" Expr "{" MatchArm* "}"
+
+MatchArm :=
+      "with" Pat "=>" Expr
+    | "with" Pat ArmBlock
+    | "with" Pat If
+    | "with" Pat Match
+    | "with" Pat Let
+    | "else" "=>" Expr
+    | "else" ArmBlock
+    | "else" If
+    | "else" Match
+    | "else" Let
+
+ModDefStmtUnused := "unused" Path
+
+ModDefStmtInitial := "initial" Path "<=" Expr
+
+ModDefStmtBlock := "{" ModDefStmt* "}"
+
+MemoryBlock := "{" MemoryBlockStmt* "}"
+
+MemoryBlockStmt :=
+      ModDefStmtDriver
+    | ModDefStmtIndexedDriver
+    | ModDefStmtUnused
+    | ModDefStmtInitial
+    | If
+    | Match
+    | Let
+    | ModDefStmtOnRegion
+
+ModDefStmtOnRegion := "on" Expr ModDefStmtBlock
+
+Kind := Ident
+
+Type := Ofness GenericsParams?
+
+Expr :=
+      If
+    | Match
+    | Let
+    | ExprStruct
+    | ExprBinOpLogical
+
+ArmBlock :=
+      "{" ModDefStmt* "}"
+    | "{" ArmBlockExpr "}"
+
+ArmBlockExpr :=
+      ArmBlockExpr BinOpLogical ArmBlockCompare
+    | ArmBlockCompare
+
+ArmBlockCompare :=
+      ArmBlockCompare BinOpCompareNoLe ExprBinOpAdditive
+    | ArmBlockAdditive
+
+ArmBlockAdditive :=
+      ArmBlockAdditive BinOpAdditive ExprUnOp
+    | ArmBlockUnOp
+
+ArmBlockUnOp :=
+      ExprUnOpPrefix
+    | ArmBlockAscription
+
+ArmBlockAscription :=
+      ArmBlockPrimary ":" Type
+    | ArmBlockPrimary
+
+ArmBlockPrimary :=
+      ExprAtomPath
+    | ExprPrimaryWith<ArmBlockAtom>
+
+ArmBlockAtom :=
+      ExprAtomOther
+    | ExprAtomPath "->" Ident
+
+BinOpCompareNoLe :=
+      "<"
+    | ">"
+    | ">="
+    | "=="
+    | "!="
+
+Pat :=
+      "#" Ident
+    | "@" Ident
+    | "@" Ident "(" PatList ")"
+    | WordLit
+    | BitLit
+    | Ident ":" Type
+    | Ident
+    | "?"
+
+PatList :=
+      (Pat ",")+ Pat ","?
+    | Pat ","?
+    |
+
+ExprStruct := "$" "{" AssignList "}"
+
+AssignList :=
+      (Assign ",")* Assign ","?
+    | Expr ","?
+    |
+
+Assign := Ident "=" Expr
+
+BinOpLogical :=
+      "&&"
+    | "||"
+    | "^^"
+
+ExprBinOpLogical :=
+      ExprBinOpLogical BinOpLogical ExprBinOpCompare
+    | ExprBinOpCompare
+
+BinOpCompare :=
+      "<"
+    | "<="
+    | ">"
+    | ">="
+    | "=="
+    | "!="
+
+ExprBinOpCompare :=
+      ExprBinOpCompare BinOpCompare ExprBinOpAdditive
+    | ExprBinOpAdditive
+
+BinOpAdditive :=
+      "+"
+    | "+."
+    | "-"
+    | "-."
+    | "&"
+    | "|"
+    | "^"
+
+ExprBinOpAdditive :=
+      ExprBinOpAdditive BinOpAdditive ExprUnOp
+    | ExprUnOp
+
+UnOp :=
+      "-"
+    | "~"
+    | "!"
+
+ExprUnOp :=
+      ExprUnOpPrefix
+    | ExprAscription
+
+ExprUnOpPrefix :=
+      UnOp ExprUnOp
+    | "tap" Path
+
+ExprAscription :=
+      ExprPrimary ":" Type
+    | ExprPrimary
+
+ExprPrimary := ExprPrimaryWith<ExprAtom>
+
+ExprPrimaryWith<Atom> :=
+      Ofness "(" ArgList? ")"
+    | ExprPrimaryWith<Atom> "->" Ident
+    | ExprPrimaryWith<Atom> "[" "dyn" Expr "]"
+    | ExprPrimaryWith<Atom> "[" Index "]"
+    | ExprPrimaryWith<Atom> "[" Index ".." Index "]"
+    | "@" Ident "(" ArgList? ")"
+    | Atom
+
+ExprAtom :=
+      ExprAtomPath
+    | ExprAtomOther
+
+ExprAtomPath := Path
+
+ExprAtomOther :=
+      WordLit
+    | BitLit
+    | "Str"
+    | "#" Ident
+    | "@" Ident
+    | "?"
+    | "dontcare"
+    | "(" Expr ")"
+
+ArgList :=
+      (Expr ",")+ Expr ","?
+    | Expr ","?
+
+Ofness :=
+      Ident
+    | Ident "::" Ident
+
+Path :=
+      Ident ("." Ident)*
+    | "it" ("." Ident)*
+    | "self" ("." Ident)*
+    | "self" "." "it" ("." Ident)*
+
+Index := "Nat"
+
+Width := "Nat"
+
+WordLit :=
+      "Nat"
+    | "Word"
+
+BitLit :=
+      "true"
+    | "false"
+
+Ident := "Ident"
+
+Nat := "Nat"
+
+Str := "Str"

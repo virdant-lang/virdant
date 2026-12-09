@@ -1,0 +1,679 @@
+Package =
+  doc:'DocBang'?
+  stmts:PackageStmt*
+
+PackageStmt =
+  PackageImport
+| Item
+
+PackageImport =
+  'import'
+  package:'Ident'
+
+DocString =
+  'DocComment'*
+
+Annotations =
+  Annotation*
+
+Annotation =
+  '@'
+  name:'Ident'
+  args:ArgList?
+
+ArgList =
+  '('
+  args:Expr*
+  ')'
+
+Item =
+  ModDef
+| StructDef
+| UnionDef
+| EnumDef
+| BuiltinDef
+| SocketDef
+| PlatformDef
+
+ModDef =
+  doc:DocString? annotations:Annotations 'pub'? 'ext'? 'builtin'? 'mod' name:'Ident' for:ForClause? generics:Generics? '{'
+      stmts:ModDefStmt*
+  '}'
+
+ForClause =
+  'for' ofness:Ofness
+
+StructDef =
+  doc:DocString? annotations:Annotations 'pub'? 'builtin'? 'struct' 'type' name:'Ident' generics:Generics? '{'
+      fields:StructDefStmt*
+  '}'
+
+StructDefStmt =
+  doc:DocString?
+  annotations:Annotations
+  name:'Ident'
+  ':'
+  typ:Type
+
+PlatformDef =
+  doc:DocString?
+  annotations:Annotations
+  'pub'?
+  'builtin'?
+  'platform'
+  name:'Ident'
+  '{'
+  stmts:PlatformStmt*
+  '}'
+
+PlatformStmt =
+  Component
+
+UnionDef =
+  doc:DocString?
+  annotations:Annotations
+  'pub'?
+  'builtin'?
+  'union'
+  'type'
+  name:'Ident'
+  generics:Generics?
+  '{'
+  ctors:UnionDefStmt*
+  '}'
+
+UnionDefStmt =
+  doc:DocString?
+  annotations:Annotations
+  name:'Ident'
+  params:ParamList?
+
+ParamList =
+  '('
+  params:Param*
+  ')'
+
+Param =
+  doc:DocString?
+  annotations:Annotations
+  name:'Ident'
+  ':'
+  typ:Type
+
+Generics =
+  '['
+  params:KindParam*
+  ']'
+
+KindParam =
+  name:'Ident'
+  ':'
+  kind:'Ident'
+
+EnumDef =
+  doc:DocString?
+  annotations:Annotations
+  'pub'?
+  'builtin'?
+  'enum'
+  'type'
+  name:'Ident'
+  generics:Generics?
+  '{'
+  enumerants:EnumDefStmt*
+  '}'
+
+EnumDefStmt =
+  doc:DocString?
+  annotations:Annotations
+  name:'Ident'
+  params:ParamList?
+| doc:DocString?
+  annotations:Annotations
+  name:'Ident'
+  params:ParamList?
+  '='
+  value:Expr
+
+BuiltinDef =
+  doc:DocString?
+  annotations:Annotations
+  'pub'?
+  'builtin'
+  'type'
+  name:'Ident'
+  generics:Generics?
+  '{'
+  '}'
+
+SocketDef =
+  doc:DocString?
+  annotations:Annotations
+  'pub'?
+  'builtin'?
+  'socket'
+  name:'Ident'
+  generics:Generics?
+  '{'
+  channels:SocketDefStmt*
+  '}'
+
+SocketDefStmt =
+  doc:DocString?
+  annotations:Annotations
+  'outgoing'
+  name:'Ident'
+  ':'
+  typ:Type
+  on:OnClause?
+  dependson:DependsonList?
+| doc:DocString?
+  annotations:Annotations
+  'incoming'
+  name:'Ident'
+  ':'
+  typ:Type
+  on:OnClause?
+  dependson:DependsonList?
+
+DependsonList =
+  'dependson'
+  paths:Path*
+
+ModDefStmt =
+  Component
+| Memory
+| Driver
+| IndexedDriver
+| Instance
+| Socket
+| Unused
+| Initial
+| If
+| Match
+| Let
+
+Component =
+  doc:DocString?
+  annotations:Annotations
+  kind:ComponentKind
+  name:'Ident'
+  ':'
+  typ:Type
+  on:OnClause?
+  dependson:DependsonList?
+  default:DefaultClause?
+  body:ModDefStmtBlock?
+
+ComponentKind =
+  'incoming'
+| 'outgoing'
+| 'bus'
+| 'net'
+| 'outgoing' 'wire'
+| 'outgoing' 'reg'
+| 'wire'
+| 'reg'
+
+OnClause =
+  'on'
+  clock:Expr
+| 'async'
+
+DefaultClause =
+  'default'
+  value:Expr
+
+Memory =
+  doc:DocString?
+  annotations:Annotations
+  'memory'
+  name:'Ident'
+  '['
+  depth:Expr
+  ']'
+  ':'
+  typ:Type
+  on:OnClause?
+  body:MemoryBlock?
+
+MemoryBlock =
+  '{'
+  stmts:MemoryBlockStmt*
+  '}'
+
+MemoryBlockStmt =
+  Driver
+| IndexedDriver
+| Unused
+| Initial
+| If
+| Match
+| Let
+| OnRegion
+
+Driver =
+  target:Path
+  ':='
+  rhs:Expr
+| target:Path
+  '<='
+  rhs:Expr
+| target:Path
+  '#='
+  rhs:Expr
+| target:Path
+  '#-'
+  rhs:Expr
+| target:Path
+  ':=:'
+  rhs:Path
+| target:Path
+  '#=#'
+  rhs:Path
+
+IndexedDriver =
+  target:Path
+  '['
+  'dyn'
+  index:Expr
+  ']'
+  ':='
+  rhs:Expr
+| target:Path
+  '['
+  'dyn'
+  index:Expr
+  ']'
+  '<='
+  rhs:Expr
+| target:Path
+  '['
+  index:'Nat'
+  ']'
+  ':='
+  rhs:Expr
+| target:Path
+  '['
+  index:'Nat'
+  ']'
+  '<='
+  rhs:Expr
+
+Instance =
+  doc:DocString?
+  annotations:Annotations
+  'mod'
+  name:'Ident'
+  'of'
+  ofness:Ofness
+  args:GenericsParams?
+  body:ModDefStmtBlock?
+
+Socket =
+  doc:DocString?
+  annotations:Annotations
+  'forward'
+  'socket'
+  name:'Ident'
+  'of'
+  ofness:Ofness
+  args:GenericsParams?
+  body:ModDefStmtBlock?
+  wheres:WhereClause?
+| doc:DocString?
+  annotations:Annotations
+  'reverse'
+  'socket'
+  name:'Ident'
+  'of'
+  ofness:Ofness
+  args:GenericsParams?
+  body:ModDefStmtBlock?
+  wheres:WhereClause?
+| doc:DocString?
+  annotations:Annotations
+  'forward'
+  'socket'
+  name:'Ident'
+  'of'
+  ofness:Ofness
+  args:GenericsParams?
+  wheres:WhereClause?
+  body:ModDefStmtBlock?
+| doc:DocString?
+  annotations:Annotations
+  'reverse'
+  'socket'
+  name:'Ident'
+  'of'
+  ofness:Ofness
+  args:GenericsParams?
+  wheres:WhereClause?
+  body:ModDefStmtBlock?
+
+WhereClause =
+  items:WhereClauseItem*
+
+WhereClauseItem =
+  'where'
+  carrier:Path
+  dependson:DependsonList
+
+If =
+  'if'
+  '{'
+  arms:IfArm*
+  '}'
+
+IfArm =
+  'when'
+  guard:Expr
+  '=>'
+  body:Expr
+| 'when'
+  guard:Expr
+  body:ArmBlock
+| 'when'
+  guard:Expr
+  body:If
+| 'when'
+  guard:Expr
+  body:Match
+| 'when'
+  guard:Expr
+  body:Let
+| 'else'
+  '=>'
+  body:Expr
+| 'else'
+  body:ArmBlock
+| 'else'
+  body:If
+| 'else'
+  body:Match
+| 'else'
+  body:Let
+
+Match =
+  'match'
+  subject:Expr
+  '{'
+  arms:MatchArm*
+  '}'
+
+MatchArm =
+  'with'
+  pattern:Pat
+  '=>'
+  body:Expr
+| 'with'
+  pattern:Pat
+  body:ArmBlock
+| 'with'
+  pattern:Pat
+  body:If
+| 'with'
+  pattern:Pat
+  body:Match
+| 'with'
+  pattern:Pat
+  body:Let
+| 'else'
+  '=>'
+  body:Expr
+| 'else'
+  body:ArmBlock
+| 'else'
+  body:If
+| 'else'
+  body:Match
+| 'else'
+  body:Let
+
+Unused =
+  'unused'
+  target:Path
+
+Initial =
+  'initial'
+  target:Path
+  '<='
+  value:Expr
+
+OnRegion =
+  'on'
+  clock:Expr
+  body:ModDefStmtBlock
+
+ModDefStmtBlock =
+  '{'
+  stmts:ModDefStmt*
+  '}'
+
+ArmBlock =
+  '{'
+  stmts:ModDefStmt*
+  '}'
+| '{'
+  expr:Expr
+  '}'
+
+Let =
+  'let'
+  bindings:LetBinding*
+  body:ArmBlock
+| 'let'
+  bindings:LetBinding*
+  '=>'
+  body:Expr
+| 'let'
+  bindings:LetBinding*
+  body:If
+| 'let'
+  bindings:LetBinding*
+  body:Match
+
+LetBinding =
+  name:'Ident'
+  ':'
+  typ:Type
+  '='
+  value:Expr
+| name:'Ident'
+  '='
+  value:Expr
+
+Expr =
+  If
+| Match
+| Let
+| StructExpr
+| BinOpExpr
+| UnOpExpr
+| TapExpr
+| AscriptionExpr
+| CallExpr
+| FieldExpr
+| IndexExpr
+| CtorExpr
+| EnumerantExpr
+| Path
+| WordLit
+| BitLit
+| StrLit
+| Hole
+| Dontcare
+| ParenExpr
+
+BinOpExpr =
+  lhs:Expr
+  op:BinOp
+  rhs:Expr
+
+BinOp =
+  '&&'
+| '||'
+| '^^'
+| '<'
+| '<='
+| '>'
+| '>='
+| '=='
+| '!='
+| '+'
+| '+.'
+| '-'
+| '-.'
+| '&'
+| '|'
+| '^'
+
+UnOpExpr =
+  op:UnOp
+  operand:Expr
+
+UnOp =
+  '-'
+| '~'
+| '!'
+
+TapExpr =
+  'tap'
+  target:Path
+
+AscriptionExpr =
+  value:Expr
+  ':'
+  typ:Type
+
+CallExpr =
+  callee:Ofness
+  args:ArgList
+
+FieldExpr =
+  target:Expr
+  '->'
+  field:'Ident'
+
+IndexExpr =
+  target:Expr
+  '['
+  index:Index
+  ']'
+
+Index =
+  'dyn'
+  index:Expr
+| value:'Nat'
+| lo:'Nat'
+  '..'
+  hi:'Nat'
+
+CtorExpr =
+  '@'
+  ctor:'Ident'
+  args:ArgList
+
+EnumerantExpr =
+  '#'
+  enumerant:'Ident'
+| '@'
+  enumerant:'Ident'
+
+StructExpr =
+  '$'
+  '{'
+  assigns:Assign*
+  '}'
+| '$'
+  '{'
+  value:Expr
+  '}'
+
+Assign =
+  name:'Ident'
+  '='
+  value:Expr
+
+WordLit =
+  'Nat'
+| 'Word'
+
+BitLit =
+  'true'
+| 'false'
+
+StrLit =
+  'Str'
+
+Hole =
+  '?'
+
+Dontcare =
+  'dontcare'
+
+ParenExpr =
+  '('
+  expr:Expr
+  ')'
+
+Pat =
+  PatCtor
+| PatEnumerant
+| WordLit
+| BitLit
+| PatIdent
+| PatDontcare
+
+PatCtor =
+  '@'
+  name:'Ident'
+  args:Pat*
+
+PatEnumerant =
+  '#'
+  name:'Ident'
+
+PatIdent =
+  name:'Ident'
+| name:'Ident'
+  ':'
+  typ:Type
+
+PatDontcare =
+  '?'
+
+GenericsParams =
+  '['
+  args:GenericsArg*
+  ']'
+
+GenericsArg =
+  'Nat'
+| typ:Type
+
+Type =
+  ofness:Ofness
+  args:GenericsParams?
+
+Ofness =
+  name:'Ident'
+| package:'Ident'
+  '::'
+  name:'Ident'
+
+Path =
+  root:PathRoot
+  segments:PathSegment*
+
+PathRoot =
+  'Ident'
+| 'it'
+| 'self'
+
+PathSegment =
+  '.'
+  name:'Ident'
+| '.'
+  name:'it'
