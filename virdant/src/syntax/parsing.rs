@@ -50,6 +50,7 @@ pub struct Parsing {
     pub(super) tab_diagnostics: Vec<Diagnostic>,
     pub(super) indentation_diagnostics: Vec<Diagnostic>,
     pub(super) trailing_space_diagnostics: Vec<Diagnostic>,
+    pub(super) lex_diagnostics: Vec<Diagnostic>,
 }
 
 /// Everything the LALRPOP grammar actions write while parsing. This is
@@ -384,10 +385,11 @@ pub fn parse(source: &Source) -> Parsing {
     }
 
     let parser = PackageParser::new();
-    let text = source.text();
-    let tokens = tokenize(BStr::new(&text));
+    let mut tokens = tokenize(source);
 
-    parser.parse(&mut state, tokens).unwrap();
+    let parse_result = parser.parse(&mut state, tokens.by_ref());
+    let lex_diagnostics = tokens.take_diagnostics();
+    parse_result.unwrap();
 
     // Fix parents
     let mut parents: Vec<AstNodeId> = (0..state.payloads.len())
@@ -443,6 +445,7 @@ pub fn parse(source: &Source) -> Parsing {
         tab_diagnostics: state.tab_diagnostics,
         indentation_diagnostics: state.indentation_diagnostics,
         trailing_space_diagnostics: state.trailing_space_diagnostics,
+        lex_diagnostics,
     };
     parsing
 }
@@ -586,6 +589,7 @@ impl Parsing {
         diagnostics.extend(self.tab_diagnostics.clone());
         diagnostics.extend(self.indentation_diagnostics.clone());
         diagnostics.extend(self.trailing_space_diagnostics.clone());
+        diagnostics.extend(self.lex_diagnostics.clone());
         for (error, error_data) in self.errors() {
             let (message, region) = match error_data.error {
                 lalrpop_util::ParseError::UnrecognizedToken { token, expected } => {

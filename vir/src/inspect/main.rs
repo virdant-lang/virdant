@@ -174,7 +174,10 @@ fn tokenize_file(path: &Path) {
         }
     };
 
-    for (i, token) in tokenize(input.as_bstr()).enumerate() {
+    let table = PackageTable::new(vec!["test".into()]);
+    let package = table.id(b"test"[..].into()).unwrap();
+    let source = Source::new(package, input.clone().into());
+    for (i, token) in tokenize(&source).enumerate() {
         match token {
             Ok((start, token, end)) => {
                 let start = usize::from(start);

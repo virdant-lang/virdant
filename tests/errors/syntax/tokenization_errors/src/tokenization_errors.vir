@@ -1,0 +1,9 @@
+// CHECK: Syntax Error: Erroneous token
+pub mod Foo {
+    incoming 字 : Word[5]
+}
+
+// CHECK: FAILED with
+// CHECK: 5 ERROR
+// CHECK-NOT: WARNING
+// CHECK: Check failed

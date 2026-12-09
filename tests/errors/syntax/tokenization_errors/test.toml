@@ -1,0 +1,4 @@
+kind = "check"
+expect = "error"
+description = "TODO"
+filecheck = "src/tokenization_errors.vir"
