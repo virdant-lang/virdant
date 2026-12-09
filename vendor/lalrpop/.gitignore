@@ -1,0 +1,9 @@
+target
+*~
+TAGS
+**/*.bak
+
+# Keep the vendored build/ source directories out of the parent repo's
+# bare `build` ignore pattern (deeper .gitignore files take precedence).
+!lalrpop/src/build/
+!lalrpop/src/lr1/build/
