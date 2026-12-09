@@ -1413,9 +1413,12 @@ fn declared_entry_region(
 /// Check the `dependson` lists of every socketdef's channels: an
 /// entry must be a channel of the *same* socketdef with the opposite
 /// direction word (`outgoing` entries for `incoming` channels and vice versa).
-pub(crate) fn check_socketdefs(builder: &mut Builder, diagnostics: &mut Vec<Diagnostic>) {
-    let symboltable = builder.get_symboltable();
-    for item in symboltable.items() {
+pub(crate) fn check_socketdefs(
+    builder: &mut Builder,
+    items: &[Symbol],
+    diagnostics: &mut Vec<Diagnostic>,
+) {
+    for item in items {
         if item.kind() != SymbolKind::SocketDef {
             continue;
         }

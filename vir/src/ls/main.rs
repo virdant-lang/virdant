@@ -522,16 +522,13 @@ impl Backend {
         let mut diagnostics = Vec::new();
 
         let state = self.state.lock().await;
-        let diags = state.db.check();
-
         let package = uri_to_package(&state.db, &uri);
+        // Exactly the diagnostics `db.check()` would report anchored
+        // in this package, without materializing the other packages'
+        // shares.
+        let diags = state.db.diagnostics_for(package);
 
         for diag in diags.iter() {
-            // Only display diagnostics relevant to this file.
-            if diag.region().package() != package {
-                continue;
-            }
-
             let severity = match diag.level() {
                 virdant::diagnostics::DiagnosticLevel::Error => DiagnosticSeverity::ERROR,
                 virdant::diagnostics::DiagnosticLevel::Warning => DiagnosticSeverity::WARNING,
@@ -846,11 +843,12 @@ fn diagnostic_quickfixes(
     uri: &Url,
 ) -> Vec<CodeAction> {
     let mut actions = vec![];
-    for diag in db.check().iter() {
+    // Exactly the diagnostics `db.check()` would report anchored in
+    // this package (see `DiagnosticsFor`); the quickfixes only ever
+    // apply to diagnostics in the package of the file under the
+    // cursor.
+    for diag in db.diagnostics_for(package).iter() {
         let region = diag.region();
-        if region.package() != package {
-            continue;
-        }
         // "At the cursor" is line-granular: the cursor may sit anywhere
         // on the diagnostic's line, including in whitespace where
         // `parsing.at` finds no node.

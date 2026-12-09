@@ -1,8 +1,10 @@
-//! Top-level diagnostic aggregator running all front-end checks over the
-//! database (syntax errors, package-name checks (keyword collisions,
-//! invalid identifiers), per-item
-//! driver/match-coverage checks, typechecking, enum checks,
-//! instantiation cycles), sorted by source region.
+//! The front-end diagnostic checks. `check` aggregates the whole
+//! project: one memoized `CheckPackage` query per package (this
+//! module's `check_package`, holding everything attributable to a
+//! single package) plus `cross_package_checks` (checks whose diagnostics
+//! span or depend on several packages). `diagnostics_for` reports one
+//! package's diagnostics without materializing the rest. All diagnostic
+//! output is sorted by source region.
 
 use std::sync::Arc;
 
@@ -15,7 +17,7 @@ use indexmap::IndexSet;
 use crate::analysis::annotations::{memory_style_annotation, MemoryStyle};
 use crate::analysis::memory_image::{self, memory_image_annotation, MemoryImage, MemoryImageKind};
 use crate::analysis::element::{fold_self, resolve_it_path_to_owned};
-use crate::analysis::symbols::{SymbolId, SymbolKind, SymbolTable};
+use crate::analysis::symbols::{Symbol, SymbolId, SymbolKind, SymbolTable};
 use crate::analysis::Location;
 use crate::common::graph::{Graph, VertIndex};
 use crate::common::source::{LineCol, Region, Span};
@@ -42,54 +44,50 @@ fn package_name_is_keyword(name: &str) -> bool {
     KEYWORDS.contains(&name)
 }
 
-/// Check that no package name (except `builtin`) collides with a keyword.
-fn check_package_names(builder: &mut Builder, diagnostics: &mut Vec<Diagnostic>) {
+/// Check that the package's name (unless it is `builtin`) does not
+/// collide with a keyword and is a valid package name.
+fn check_package_names(builder: &mut Builder, package: PackageId, diagnostics: &mut Vec<Diagnostic>) {
     let packages = builder.get_packages();
-    for package in packages.ids() {
-        let package_name = packages.name(package).to_str_lossy().into_owned();
-        if package_name == "builtin" {
-            continue;
-        }
-        if package_name_is_keyword(&package_name) {
-            let parsing = builder.get_parsing(package);
-            let root_node = parsing.root();
-            diagnostics.push(Diagnostic::new(
-                root_node.region(),
-                diagnostics::Unknown {
-                    message: format!(
-                        "Package name '{}' is a keyword",
-                        package_name,
-                    ).into(),
-                },
-            ));
-        } else if !crate::util::is_valid_package_name(BStr::new(package_name.as_bytes())) {
-            // The package name comes from the `.vir` file's stem, so a
-            // bad name is fixed by renaming the file.  Anchor the
-            // diagnostic at the very start of the file: the problem is
-            // with the file as a whole, not any one construct in it.
-            let region = Region::new(
-                package,
-                Span::new(LineCol::new(1, 1), LineCol::new(1, 2)),
-            );
-            diagnostics.push(Diagnostic::new(
-                region,
-                diagnostics::InvalidPackageName {
-                    package: package_name.into(),
-                },
-            ));
-        }
+    let package_name = packages.name(package).to_str_lossy().into_owned();
+    if package_name == "builtin" {
+        return;
+    }
+    if package_name_is_keyword(&package_name) {
+        let parsing = builder.get_parsing(package);
+        let root_node = parsing.root();
+        diagnostics.push(Diagnostic::new(
+            root_node.region(),
+            diagnostics::Unknown {
+                message: format!(
+                    "Package name '{}' is a keyword",
+                    package_name,
+                ).into(),
+            },
+        ));
+    } else if !crate::util::is_valid_package_name(BStr::new(package_name.as_bytes())) {
+        // The package name comes from the `.vir` file's stem, so a
+        // bad name is fixed by renaming the file.  Anchor the
+        // diagnostic at the very start of the file: the problem is
+        // with the file as a whole, not any one construct in it.
+        let region = Region::new(
+            package,
+            Span::new(LineCol::new(1, 1), LineCol::new(1, 2)),
+        );
+        diagnostics.push(Diagnostic::new(
+            region,
+            diagnostics::InvalidPackageName {
+                package: package_name.into(),
+            },
+        ));
     }
 }
 
-/// Check that every `@name` annotation in every package uses a name
+/// Check that every `@name` annotation in the package uses a name
 /// Virdant knows.  Name-level only: a known name in the wrong place is a
 /// separate, future misplaced-annotation check.
-fn check_annotations(builder: &mut Builder, diagnostics: &mut Vec<Diagnostic>) {
-    let packages = builder.get_packages();
-    for package in packages.ids() {
-        let parsing = builder.get_parsing(package);
-        check_annotations_in(&parsing.root(), &parsing, diagnostics);
-    }
+fn check_annotations(builder: &mut Builder, package: PackageId, diagnostics: &mut Vec<Diagnostic>) {
+    let parsing = builder.get_parsing(package);
+    check_annotations_in(&parsing.root(), &parsing, diagnostics);
 }
 
 /// Warn about `import` statements that are never exercised: imports
@@ -102,43 +100,41 @@ fn check_annotations(builder: &mut Builder, diagnostics: &mut Vec<Diagnostic>) {
 /// noise on top of the resolution failure. The builtin package is
 /// imported implicitly, so an explicit `import builtin` is treated like
 /// any other import: only used if some `builtin::Item` appears.
-fn check_unused_imports(builder: &mut Builder, diagnostics: &mut Vec<Diagnostic>) {
+fn check_unused_imports(builder: &mut Builder, package: PackageId, diagnostics: &mut Vec<Diagnostic>) {
     let packages = builder.get_packages();
 
-    for package in packages.ids() {
-        let parsing = builder.get_parsing(package);
-        let mut imported: IndexMap<PackageId, Region> = IndexMap::new();
-        let mut used: IndexSet<PackageId> = IndexSet::new();
-        let mut stack = vec![parsing.root()];
-        while let Some(node) = stack.pop() {
-            match node.payload() {
-                AstNodePayload::Import(import) => {
-                    if let Some(pkg) = packages.id(parsing.string(import.package)) {
-                        imported.insert(pkg, node.region());
+    let parsing = builder.get_parsing(package);
+    let mut imported: IndexMap<PackageId, Region> = IndexMap::new();
+    let mut used: IndexSet<PackageId> = IndexSet::new();
+    let mut stack = vec![parsing.root()];
+    while let Some(node) = stack.pop() {
+        match node.payload() {
+            AstNodePayload::Import(import) => {
+                if let Some(pkg) = packages.id(parsing.string(import.package)) {
+                    imported.insert(pkg, node.region());
+                }
+            }
+            AstNodePayload::Ofness(ofness) => {
+                if let Some(pkg) = ofness.package {
+                    if let Some(pkg) = packages.id(parsing.string(pkg)) {
+                        used.insert(pkg);
                     }
                 }
-                AstNodePayload::Ofness(ofness) => {
-                    if let Some(pkg) = ofness.package {
-                        if let Some(pkg) = packages.id(parsing.string(pkg)) {
-                            used.insert(pkg);
-                        }
-                    }
-                }
-                _ => {}
             }
-            for child in node.children() {
-                stack.push(child);
-            }
+            _ => {}
         }
-        for (pkg, region) in imported {
-            if !used.contains(&pkg) {
-                diagnostics.push(Diagnostic::new(
-                    region,
-                    diagnostics::UnusedImport {
-                        imported_package: packages.name(pkg).to_owned(),
-                    },
-                ));
-            }
+        for child in node.children() {
+            stack.push(child);
+        }
+    }
+    for (pkg, region) in imported {
+        if !used.contains(&pkg) {
+            diagnostics.push(Diagnostic::new(
+                region,
+                diagnostics::UnusedImport {
+                    imported_package: packages.name(pkg).to_owned(),
+                },
+            ));
         }
     }
 }
@@ -152,45 +148,43 @@ fn check_unused_imports(builder: &mut Builder, diagnostics: &mut Vec<Diagnostic>
 /// at all (`UnresolvedPackage`): without this check such a reference
 /// would silently fall back to a bare-name lookup in the referencing
 /// package.
-fn check_qualified_references(builder: &mut Builder, diagnostics: &mut Vec<Diagnostic>) {
+fn check_qualified_references(builder: &mut Builder, package: PackageId, diagnostics: &mut Vec<Diagnostic>) {
     let packages = builder.get_packages();
 
-    for package in packages.ids() {
-        let parsing = builder.get_parsing(package);
-        let imports: IndexSet<PackageId> = builder
-            .get_package_analysis(package)
-            .imports()
-            .into_iter()
-            .collect();
-        let mut stack = vec![parsing.root()];
-        while let Some(node) = stack.pop() {
-            if let AstNodePayload::Ofness(ofness) = node.payload() {
-                if let Some(pkg_name) = ofness.package {
-                    let pkg_name = parsing.string(pkg_name);
-                    match packages.id(pkg_name) {
-                        Some(pkg) if pkg == package || imports.contains(&pkg) => {}
-                        Some(_) => {
-                            diagnostics.push(Diagnostic::new(
-                                node.region(),
-                                diagnostics::PackageNotImported {
-                                    package: pkg_name.to_owned(),
-                                },
-                            ));
-                        }
-                        None => {
-                            diagnostics.push(Diagnostic::new(
-                                node.region(),
-                                diagnostics::UnresolvedPackage {
-                                    package: pkg_name.to_owned(),
-                                },
-                            ));
-                        }
+    let parsing = builder.get_parsing(package);
+    let imports: IndexSet<PackageId> = builder
+        .get_package_analysis(package)
+        .imports()
+        .into_iter()
+        .collect();
+    let mut stack = vec![parsing.root()];
+    while let Some(node) = stack.pop() {
+        if let AstNodePayload::Ofness(ofness) = node.payload() {
+            if let Some(pkg_name) = ofness.package {
+                let pkg_name = parsing.string(pkg_name);
+                match packages.id(pkg_name) {
+                    Some(pkg) if pkg == package || imports.contains(&pkg) => {}
+                    Some(_) => {
+                        diagnostics.push(Diagnostic::new(
+                            node.region(),
+                            diagnostics::PackageNotImported {
+                                package: pkg_name.to_owned(),
+                            },
+                        ));
+                    }
+                    None => {
+                        diagnostics.push(Diagnostic::new(
+                            node.region(),
+                            diagnostics::UnresolvedPackage {
+                                package: pkg_name.to_owned(),
+                            },
+                        ));
                     }
                 }
             }
-            for child in node.children() {
-                stack.push(child);
-            }
+        }
+        for child in node.children() {
+            stack.push(child);
         }
     }
 }
@@ -213,11 +207,10 @@ fn item_is_builtin_marked(node: &crate::syntax::ast::AstNode<'_>) -> bool {
 /// The `builtin` modifier marks items provided by the `builtin`
 /// package itself (`lib/builtin.vir`), so it may only appear there.
 /// Anywhere else it is a hard error.
-fn check_builtin_modifier(builder: &mut Builder, diagnostics: &mut Vec<Diagnostic>) {
+fn check_builtin_modifier(builder: &mut Builder, items: &[Symbol], diagnostics: &mut Vec<Diagnostic>) {
     let packages = builder.get_packages();
     let builtin_package = packages.builtin();
-    let symboltable = builder.get_symboltable();
-    for item in symboltable.items() {
+    for item in items {
         if item.location().package() == builtin_package {
             continue;
         }
@@ -245,9 +238,8 @@ fn check_builtin_modifier(builder: &mut Builder, diagnostics: &mut Vec<Diagnosti
 ///   an explicit `on` naming that clock channel is redundant.
 /// - With more than one, every non-Clock channel must carry an explicit
 ///   `on` or `async` clause.
-fn check_socketdef_domains(builder: &mut Builder, diagnostics: &mut Vec<Diagnostic>) {
-    let symboltable = builder.get_symboltable();
-    for item in symboltable.items() {
+fn check_socketdef_domains(builder: &mut Builder, items: &[Symbol], diagnostics: &mut Vec<Diagnostic>) {
+    for item in items {
         if item.kind() != SymbolKind::SocketDef {
             continue;
         }
@@ -329,10 +321,10 @@ fn check_socketdef_domains(builder: &mut Builder, diagnostics: &mut Vec<Diagnost
 /// of the module.
 fn check_socketdef_and_platform_on_clauses(
     builder: &mut Builder,
+    items: &[Symbol],
     diagnostics: &mut Vec<Diagnostic>,
 ) {
-    let symboltable = builder.get_symboltable();
-    for item in symboltable.items() {
+    for item in items {
         let kind = item.kind();
         if kind != SymbolKind::SocketDef && kind != SymbolKind::Platform {
             continue;
@@ -417,11 +409,11 @@ fn check_socketdef_and_platform_on_clauses(
 /// `builtin` package: the builtin package is implicitly in scope, so
 /// such a name collides with a builtin item (`Bit`, `Word`, `Sync`,
 /// ...).
-fn check_builtin_name_shadowing(builder: &mut Builder, diagnostics: &mut Vec<Diagnostic>) {
+fn check_builtin_name_shadowing(builder: &mut Builder, items: &[Symbol], diagnostics: &mut Vec<Diagnostic>) {
     let packages = builder.get_packages();
     let builtin_package = packages.builtin();
     let symboltable = builder.get_symboltable();
-    for item in symboltable.items() {
+    for item in items {
         if item.location().package() == builtin_package {
             continue;
         }
@@ -464,19 +456,34 @@ fn check_annotations_in(
     }
 }
 
+/// The whole-project diagnostic set: every package's `CheckPackage`
+/// plus the cross-package checks, sorted by source region.  Clients
+/// that only need one package's diagnostics should prefer
+/// `diagnostics_for`.
 pub(crate) fn check(builder: &mut Builder) -> Arc<Vec<Diagnostic>> {
     let mut diagnostics = vec![];
 
-    diagnostics.extend(builder.get_syntax_errors().iter().cloned());
+    let packages = builder.get_packages();
+    for package in packages.ids() {
+        diagnostics.extend(builder.get_check_package(package).iter().cloned());
+    }
+    diagnostics.extend(cross_package_checks(builder).iter().cloned());
 
-    check_package_names(builder, &mut diagnostics);
-    check_annotations(builder, &mut diagnostics);
-    check_unused_imports(builder, &mut diagnostics);
-    check_qualified_references(builder, &mut diagnostics);
-    check_builtin_modifier(builder, &mut diagnostics);
-    check_builtin_name_shadowing(builder, &mut diagnostics);
-    check_socketdef_domains(builder, &mut diagnostics);
-    check_socketdef_and_platform_on_clauses(builder, &mut diagnostics);
+    finalize_diagnostics(builder, &mut diagnostics);
+
+    Arc::new(diagnostics)
+}
+
+/// The checks that cannot be attributed to a single package: the
+/// global symbol-table and type-index diagnostics, the pub-visibility
+/// checks (a reference connects two packages, and both ends get a
+/// diagnostic), module-instantiation cycles, `@noinitial` platform
+/// enforcement over the whole module hierarchy, combinational-cycle
+/// checking over every module's dependency graph, and the
+/// `ReferencedWhileNotPub` de-duplication, which must see the whole
+/// set to collapse duplicates.
+pub(crate) fn cross_package_checks(builder: &mut Builder) -> Arc<Vec<Diagnostic>> {
+    let mut diagnostics = vec![];
 
     let symboltable = builder.get_symboltable();
     diagnostics.extend(symboltable.diagnostics.clone());
@@ -484,13 +491,61 @@ pub(crate) fn check(builder: &mut Builder) -> Arc<Vec<Diagnostic>> {
     let type_index = builder.get_type_index();
     diagnostics.extend(type_index.diagnostics());
 
+    crate::queries::pubcheck::check_pub_visibility(builder, &mut diagnostics);
+    crate::queries::pubcheck::check_pub_surface(builder, &mut diagnostics);
+    crate::queries::pubcheck::check_for_mods_pub(builder, &mut diagnostics);
+    crate::queries::pubcheck::check_unused_non_pub(builder, &mut diagnostics);
+
+    // Check for recursive module instantiations.
+    check_mod_cycles(builder, &mut diagnostics);
+
+    // `@noinitial` platforms: every module reachable through the module
+    // hierarchy from a top module bound to such a platform must not
+    // contain `initial` statements.
+    check_platform_noinitial(builder, &mut diagnostics);
+
+    // Check for combinational loops in module dependency graphs.
+    // The check runs over each module's potentiality graph: local
+    // actual edges plus declared edges (its own and its immediate
+    // submodule instances').
+    diagnostics.extend(builder.get_combinational_cycle_check().iter().cloned());
+
+    Arc::new(diagnostics)
+}
+
+/// Every check attributable to one package: its syntax errors and
+/// package-level checks (package name, annotations, unused imports,
+/// qualified references, builtin shadowing), plus all per-item checks
+/// of its items (drivers, initial, match coverage, typecheck,
+/// clockcheck, platform ports, ...).  Checks spanning packages live in
+/// `cross_package_checks`.
+pub(crate) fn check_package(builder: &mut Builder, package: PackageId) -> Arc<Vec<Diagnostic>> {
+    let mut diagnostics = vec![];
+
+    diagnostics.extend(builder.get_parsing(package).diagnostics());
+
+    check_package_names(builder, package, &mut diagnostics);
+    check_annotations(builder, package, &mut diagnostics);
+    check_unused_imports(builder, package, &mut diagnostics);
+    check_qualified_references(builder, package, &mut diagnostics);
+
+    let symboltable = builder.get_symboltable();
+    // The package's items, fetched once and shared by every item-level
+    // check below (see `SymbolTable::items_in` on why not to re-fetch).
+    let items: Vec<Symbol> = symboltable.items_in(package);
+
+    check_builtin_modifier(builder, &items, &mut diagnostics);
+    check_builtin_name_shadowing(builder, &items, &mut diagnostics);
+    check_socketdef_domains(builder, &items, &mut diagnostics);
+    check_socketdef_and_platform_on_clauses(builder, &items, &mut diagnostics);
+
     // Terminator-style validation for `if`/`match` arms and `let`
     // bodies runs before the driver checks so that style-mismatch
     // scopes are reported with their own diagnostic rather than as
     // missing drivers.
-    check_terminator_style(builder, &mut diagnostics);
+    check_terminator_style(builder, &items, &mut diagnostics);
 
-    for item in symboltable.items() {
+    for item in &items {
         // Platform items are unvalidated data (they have no drivers
         // and no match arms); running module checks on them would
         // falsely flag their `outgoing` ports as undriven.
@@ -501,14 +556,14 @@ pub(crate) fn check(builder: &mut Builder) -> Arc<Vec<Diagnostic>> {
         diagnostics.extend(builder.check_initial(item.id()).iter().cloned());
     }
 
-    for item in symboltable.items() {
+    for item in &items {
         if item.kind == SymbolKind::Platform {
             continue;
         }
         diagnostics.extend(builder.get_match_coverage(item.id()).iter().cloned());
     }
 
-    for item in symboltable.items() {
+    for item in &items {
         if item.kind == SymbolKind::ModDef {
             let element_analysis = builder.get_element_analysis(item.id());
             diagnostics.extend(element_analysis.diagnostics().iter().cloned());
@@ -527,89 +582,117 @@ pub(crate) fn check(builder: &mut Builder) -> Arc<Vec<Diagnostic>> {
             crate::analysis::platform::check_platform_ports_for(
                 builder, item.id(), &mut diagnostics);
         }
-
-//        let driver_analysis = builder.get_driver_analysis(item.id());
-//        diagnostics.extend(driver_analysis); // TODO
     }
 
     // `default` clauses are grammatically allowed wherever outgoing
     // components are declared (the rule is shared with platforms), but
     // semantically only platform `outgoing` ports may carry one.
-    check_default_clause_placement(builder, &mut diagnostics);
+    check_default_clause_placement(builder, &items, &mut diagnostics);
 
     // Check for duplicate enumerant values in enum types.
     // Only the first duplicate per value is reported (as an Error).
-    check_duplicate_enum_values(builder, &mut diagnostics);
+    check_duplicate_enum_values(builder, &items, &mut diagnostics);
 
     // Check that enum types do not mix enumerants with and without explicit values.
-    check_enum_partially_specified(builder, &mut diagnostics);
+    check_enum_partially_specified(builder, &items, &mut diagnostics);
 
     // Check that enum types do not declare payload enumerants
     // (enumerants with parameters); those belong to union types.
-    check_enum_payload_enumerants(builder, &mut diagnostics);
+    check_enum_payload_enumerants(builder, &items, &mut diagnostics);
 
     // Check that enum types have an inferrable width from the first enumerant.
-    check_enum_unknown_width(builder, &mut diagnostics);
+    check_enum_unknown_width(builder, &items, &mut diagnostics);
 
     // Check that declared generic parameters have known kinds.
-    check_generic_param_kinds(builder, &mut diagnostics);
+    check_generic_param_kinds(builder, &items, &mut diagnostics);
 
     // Check that `:=:` socket connections match on mono sockets: the
     // socketdef together with its type arguments (PLANv2 §6).
-    check_socket_connections(builder, &mut diagnostics);
+    check_socket_connections(builder, &items, &mut diagnostics);
 
     // Check that no `ext mod` declares generic parameters: ext mods
     // never support generics (a hard rule, not a missing feature).
-    check_ext_mod_generics(builder, &mut diagnostics);
-
-    crate::queries::pubcheck::check_pub_visibility(builder, &mut diagnostics);
-    crate::queries::pubcheck::check_pub_surface(builder, &mut diagnostics);
-    crate::queries::pubcheck::check_for_mods_pub(builder, &mut diagnostics);
-    crate::queries::pubcheck::check_unused_non_pub(builder, &mut diagnostics);
-
-    // Check for recursive module instantiations.
-    check_mod_cycles(builder, &mut diagnostics);
-
-    // `@noinitial` platforms: every module reachable through the module
-    // hierarchy from a top module bound to such a platform must not
-    // contain `initial` statements.
-    check_platform_noinitial(builder, &mut diagnostics);
+    check_ext_mod_generics(builder, &items, &mut diagnostics);
 
     // Platform ports describe the board's pins, not a module's internal
     // realization: a platform's `outgoing` ports must be declared plain
     // `outgoing`, never `outgoing wire` or `outgoing reg`.
-    check_platform_outgoing_kinds(builder, &mut diagnostics);
+    check_platform_outgoing_kinds(builder, &items, &mut diagnostics);
 
     // Memory image validation: the image file must be
     // readable, well-formed, and no longer than the declared depth.
-    check_memory_images(builder, &mut diagnostics);
+    check_memory_images(builder, &items, &mut diagnostics);
 
     // `@memory_style` validation: the value must be "block" or "ff",
     // and "block" is rejected on memories with combinational reads
     // (block RAM cannot serve asynchronous reads).
-    check_memory_styles(builder, &mut diagnostics);
-
-    // Check for combinational loops in module dependency graphs.
-    // The check runs over each module's potentiality graph: local
-    // actual edges plus declared edges (its own and its immediate
-    // submodule instances').
-    diagnostics.extend(builder.get_combinational_cycle_check().iter().cloned());
+    check_memory_styles(builder, &items, &mut diagnostics);
 
     // `dependson` contract checks: carrier kinds, entry legality,
     // exhaustiveness, and unused entries, per module; entry legality per
     // socketdef.
-    for item in symboltable.items() {
+    for item in &items {
         if item.kind == SymbolKind::ModDef {
             let dependson_analysis = builder.get_dependson_analysis(item.id());
             diagnostics.extend(dependson_analysis.diagnostics());
         }
     }
-    crate::queries::dependson::check_socketdefs(builder, &mut diagnostics);
+    crate::queries::dependson::check_socketdefs(builder, &items, &mut diagnostics);
 
-    // `ReferencedWhileNotPub` warnings are emitted once per cross-package
-    // reference to a non-`pub` item, from several independent analyses.
-    // Collapse duplicates so each non-`pub` item is warned about once per
-    // referencing package.
+    Arc::new(diagnostics)
+}
+
+/// One package's diagnostics: every diagnostic `check` would report
+/// whose region is anchored in the package.  That is the package-
+/// anchored half of its `CheckPackage` (its own analyses can also
+/// warn at a non-`pub` item's definition site in another package;
+/// those copies belong to that other package's set) plus the
+/// cross-package checks anchored in the package (a pub-visibility
+/// warning can anchor at a definition in this package for a reference
+/// made from another, and the global symbol-table/type-index
+/// diagnostics anchor wherever they arise).  The convenience the LSP
+/// wants: one package's diagnostics without materializing the whole
+/// project's.
+pub(crate) fn diagnostics_for(builder: &mut Builder, package: PackageId) -> Arc<Vec<Diagnostic>> {
+    let mut diagnostics: Vec<Diagnostic> = builder
+        .get_check_package(package)
+        .iter()
+        .filter(|diag| diag.region().package() == package)
+        .cloned()
+        .collect();
+
+    diagnostics.extend(
+        builder
+            .get_cross_package_checks()
+            .iter()
+            .filter(|diag| diag.region().package() == package)
+            .cloned(),
+    );
+
+    finalize_diagnostics(builder, &mut diagnostics);
+
+    Arc::new(diagnostics)
+}
+
+/// Post-process a diagnostic set into its reportable form: collapse
+/// duplicate `ReferencedWhileNotPub` warnings, and order by source
+/// region (package name, then start and end position).
+///
+/// `ReferencedWhileNotPub` (the definition-site half of a
+/// non-`pub`-reference warning) is emitted by several independent
+/// analyses — the per-item element/platform/typedef analyses inside
+/// `CheckPackage`s *and* the pub-visibility walk inside
+/// `cross_package_checks`. All copies for one (item, package,
+/// referencing package) anchor at the same region and carry the same
+/// payload, so collapsing per key is order-independent.  `check` runs
+/// it over the whole concatenated set; `diagnostics_for` runs it over
+/// its package-anchored set, where every `ReferencedWhileNotPub` copy
+/// comes from the cross-package checks: the per-item analyses only
+/// ever anchor this warning at the referenced item's definition in
+/// another package (a same-package reference returns early in
+/// `check_item_reference`), so those copies are filtered out by
+/// region before dedup.
+fn finalize_diagnostics(builder: &mut Builder, diagnostics: &mut Vec<Diagnostic>) {
     let mut warned: indexmap::IndexSet<(BString, BString, BString)> = indexmap::IndexSet::new();
     diagnostics.retain(|d| {
         if let DiagnosticPayload::ReferencedWhileNotPub(d) = &d.payload {
@@ -627,8 +710,6 @@ pub(crate) fn check(builder: &mut Builder) -> Arc<Vec<Diagnostic>> {
         let end = region.end();
         (package_name, start.line(), start.col(), end.line(), end.col())
     });
-
-    Arc::new(diagnostics)
 }
 
 /// Check the terminator style of every scope-bearing construct —
@@ -639,9 +720,12 @@ pub(crate) fn check(builder: &mut Builder) -> Arc<Vec<Diagnostic>> {
 /// bare `if`/`match`); one used as a statement must terminate in a
 /// block or a chained `if`/`match`.  The grammar accepts both forms
 /// everywhere; this pass reports the mismatches as errors.
-fn check_terminator_style(builder: &mut Builder, diagnostics: &mut Vec<Diagnostic>) {
-    let symboltable = builder.get_symboltable();
-    for item in symboltable.items() {
+fn check_terminator_style(
+    builder: &mut Builder,
+    items: &[Symbol],
+    diagnostics: &mut Vec<Diagnostic>,
+) {
+    for item in items {
         if item.kind != SymbolKind::ModDef {
             continue;
         }
@@ -817,9 +901,12 @@ fn check_terminator_body(
 /// platform definitions. The grammar accepts `default` on outgoing
 /// components in plain mod definitions too (the rule is shared), so
 /// this is a semantic check, not a syntactic one.
-fn check_default_clause_placement(builder: &mut Builder, diagnostics: &mut Vec<Diagnostic>) {
-    let symboltable = builder.get_symboltable();
-    for item in symboltable.items() {
+fn check_default_clause_placement(
+    builder: &mut Builder,
+    items: &[Symbol],
+    diagnostics: &mut Vec<Diagnostic>,
+) {
+    for item in items {
         if item.kind != SymbolKind::ModDef {
             continue;
         }
@@ -855,9 +942,12 @@ fn check_default_clauses_in(
 /// `outgoing wire` or `outgoing reg` — the port match compares directions
 /// only — but a platform definition itself may not: a platform describes
 /// the board's pins, not the implementing module's internal realization.
-fn check_platform_outgoing_kinds(builder: &mut Builder, diagnostics: &mut Vec<Diagnostic>) {
-    let symboltable = builder.get_symboltable();
-    for item in symboltable.items() {
+fn check_platform_outgoing_kinds(
+    builder: &mut Builder,
+    items: &[Symbol],
+    diagnostics: &mut Vec<Diagnostic>,
+) {
+    for item in items {
         if item.kind != SymbolKind::Platform {
             continue;
         }
@@ -890,9 +980,13 @@ fn check_platform_outgoing_kinds(builder: &mut Builder, diagnostics: &mut Vec<Di
 /// Check for enumerants of the same enum type that share the same value.
 /// Only the first duplicate per value is reported (as an Error);
 /// further duplicates for the same value are silently ignored.
-fn check_duplicate_enum_values(builder: &mut Builder, diagnostics: &mut Vec<Diagnostic>) {
+fn check_duplicate_enum_values(
+    builder: &mut Builder,
+    items: &[Symbol],
+    diagnostics: &mut Vec<Diagnostic>,
+) {
     let symboltable = builder.get_symboltable();
-    for item in symboltable.items() {
+    for item in items {
         if item.kind != SymbolKind::EnumDef {
             continue;
         }
@@ -928,9 +1022,12 @@ fn check_duplicate_enum_values(builder: &mut Builder, diagnostics: &mut Vec<Diag
 /// grammatical forms: `Name(param : T)` and `Name(param : T) = value`.
 /// (`Name()` with an empty parameter list leaves no trace in the AST,
 /// parses the same as a plain `Name`, and is accepted.)
-fn check_enum_payload_enumerants(builder: &mut Builder, diagnostics: &mut Vec<Diagnostic>) {
-    let symboltable = builder.get_symboltable();
-    for item in symboltable.items() {
+fn check_enum_payload_enumerants(
+    builder: &mut Builder,
+    items: &[Symbol],
+    diagnostics: &mut Vec<Diagnostic>,
+) {
+    for item in items {
         if item.kind != SymbolKind::EnumDef {
             continue;
         }
@@ -959,9 +1056,12 @@ fn check_enum_payload_enumerants(builder: &mut Builder, diagnostics: &mut Vec<Di
 /// enumerants without. When no enumerant specifies a value, the enum type
 /// is one-hot encoded by default; mixing the two styles is ambiguous and
 /// reported as an Error.
-fn check_enum_partially_specified(builder: &mut Builder, diagnostics: &mut Vec<Diagnostic>) {
-    let symboltable = builder.get_symboltable();
-    for item in symboltable.items() {
+fn check_enum_partially_specified(
+    builder: &mut Builder,
+    items: &[Symbol],
+    diagnostics: &mut Vec<Diagnostic>,
+) {
+    for item in items {
         if item.kind != SymbolKind::EnumDef {
             continue;
         }
@@ -995,9 +1095,12 @@ fn check_enum_partially_specified(builder: &mut Builder, diagnostics: &mut Vec<D
 /// Check that every declared generic parameter has a known kind
 /// (`Type` or `Nat`), on every item kind which accepts a generic
 /// parameter declaration list.
-fn check_generic_param_kinds(builder: &mut Builder, diagnostics: &mut Vec<Diagnostic>) {
-    let symboltable = builder.get_symboltable();
-    for item in symboltable.items() {
+fn check_generic_param_kinds(
+    builder: &mut Builder,
+    items: &[Symbol],
+    diagnostics: &mut Vec<Diagnostic>,
+) {
+    for item in items {
         let parsing = builder.get_parsing(item.package());
         let item_node = parsing.ast_node(item.location().ast_node_id());
         let Some(generics_node) = crate::types::typedef::generics_decl_of(&item_node) else {
@@ -1022,9 +1125,12 @@ fn check_generic_param_kinds(builder: &mut Builder, diagnostics: &mut Vec<Diagno
 /// Check that every enum type has an inferrable width from its first enumerant.
 /// When the first enumerant has no explicit width (e.g. `= 0` instead of `= 0w8`),
 /// the enum width cannot be determined and an error is reported.
-fn check_enum_unknown_width(builder: &mut Builder, diagnostics: &mut Vec<Diagnostic>) {
-    let symboltable = builder.get_symboltable();
-    for item in symboltable.items() {
+fn check_enum_unknown_width(
+    builder: &mut Builder,
+    items: &[Symbol],
+    diagnostics: &mut Vec<Diagnostic>,
+) {
+    for item in items {
         if item.kind != SymbolKind::EnumDef {
             continue;
         }
@@ -1326,15 +1432,17 @@ fn check_mod_cycles(builder: &mut Builder, diagnostics: &mut Vec<Diagnostic>) {
 /// with different arguments are different mono sockets and do not
 /// connect; the diagnostic names both instantiations and points at the
 /// connection.
-fn check_socket_connections(builder: &mut Builder, diagnostics: &mut Vec<Diagnostic>) {
-    let symboltable = builder.get_symboltable();
-    let items: Vec<SymbolId> = symboltable
-        .items()
-        .into_iter()
+fn check_socket_connections(
+    builder: &mut Builder,
+    items: &[Symbol],
+    diagnostics: &mut Vec<Diagnostic>,
+) {
+    let item_ids: Vec<SymbolId> = items
+        .iter()
         .filter(|item| item.kind == SymbolKind::ModDef)
         .map(|item| item.id())
         .collect();
-    for item in items {
+    for item in item_ids {
         let location = builder.get_symboltable().symbol(item).location();
         let parsing = builder.get_parsing(location.package());
         let node = parsing.ast_node(location.ast_node_id());
@@ -1542,9 +1650,12 @@ pub(crate) fn resolve_mono_socket(
 /// Check that no `ext mod` declares generic parameters: ext mods never
 /// support generics (they parameterize through `@parameter`
 /// annotations instead).  This is a hard rule, not a missing feature.
-fn check_ext_mod_generics(builder: &mut Builder, diagnostics: &mut Vec<Diagnostic>) {
-    let symboltable = builder.get_symboltable();
-    for item in symboltable.items() {
+fn check_ext_mod_generics(
+    builder: &mut Builder,
+    items: &[Symbol],
+    diagnostics: &mut Vec<Diagnostic>,
+) {
+    for item in items {
         if item.kind != SymbolKind::ModDef {
             continue;
         }
@@ -1574,9 +1685,12 @@ fn check_ext_mod_generics(builder: &mut Builder, diagnostics: &mut Vec<Diagnosti
 /// kinds), and hold no more words than the declared depth (shorter
 /// images are fine: the rest reads as unspecified).  Element widths
 /// above 64 bits are not supported (hex parsing is `u64`-based).
-fn check_memory_images(builder: &mut Builder, diagnostics: &mut Vec<Diagnostic>) {
-    let symboltable = builder.get_symboltable();
-    for item in symboltable.items() {
+fn check_memory_images(
+    builder: &mut Builder,
+    items: &[Symbol],
+    diagnostics: &mut Vec<Diagnostic>,
+) {
+    for item in items {
         if item.kind() != SymbolKind::ModDef {
             continue;
         }
@@ -1690,9 +1804,12 @@ fn check_memory_images(builder: &mut Builder, diagnostics: &mut Vec<Diagnostic>)
 /// `"block"` on a write-site-less memory (a ROM) is permitted: it
 /// overrides the sparse-ROM auto-logic default, and a dense ROM may be
 /// cheaper in block RAM.
-fn check_memory_styles(builder: &mut Builder, diagnostics: &mut Vec<Diagnostic>) {
-    let symboltable = builder.get_symboltable();
-    for item in symboltable.items() {
+fn check_memory_styles(
+    builder: &mut Builder,
+    items: &[Symbol],
+    diagnostics: &mut Vec<Diagnostic>,
+) {
+    for item in items {
         if item.kind() != SymbolKind::ModDef {
             continue;
         }

@@ -66,6 +66,9 @@ queries! {
     TypeCheck(symbol_id: SymbolId) -> Arc<Vec<Diagnostic>>;
     Typeof(location: Location) -> Result<Type, Vec<Diagnostic>>;
     Check() -> Arc<Vec<Diagnostic>>;
+    CheckPackage(package: PackageId) -> Arc<Vec<Diagnostic>>;
+    CrossPackageChecks() -> Arc<Vec<Diagnostic>>;
+    DiagnosticsFor(package: PackageId) -> Arc<Vec<Diagnostic>>;
     TypeIndex() -> Arc<TypeIndex>;
     Elaboration(top: SymbolId) -> Arc<Elaboration>;
     PortsOf(symbol_id: SymbolId) -> Arc<Vec<Port>>;
@@ -118,6 +121,9 @@ impl Query {
             crate::types::typedef::build_type_index : TypeIndex();
             crate::queries::build_location_region : LocationRegion(location);
             crate::queries::check : Check();
+            crate::queries::check::check_package : CheckPackage(package);
+            crate::queries::check::cross_package_checks : CrossPackageChecks();
+            crate::queries::check::diagnostics_for : DiagnosticsFor(package);
             crate::types::signature::build_ctor_signature : CtorSignature(ctor_symbol_id);
             crate::analysis::elaboration::build_elaboration : Elaboration(top);
             crate::analysis::ports::build_ports_of : PortsOf(symbol_id);
@@ -161,6 +167,9 @@ db_getter!(get_typeof : Typeof(location: Location) -> Result<Type, Vec<Diagnosti
 db_getter!(get_type_index : TypeIndex() -> Arc<TypeIndex>);
 db_getter!(get_location_region : LocationRegion(location: Location) -> Region);
 db_getter!(check : Check() -> Arc<Vec<Diagnostic>>);
+db_getter!(get_check_package : CheckPackage(package: PackageId) -> Arc<Vec<Diagnostic>>);
+db_getter!(get_cross_package_checks : CrossPackageChecks() -> Arc<Vec<Diagnostic>>);
+db_getter!(diagnostics_for : DiagnosticsFor(package: PackageId) -> Arc<Vec<Diagnostic>>);
 db_getter!(get_ctor_signature : CtorSignature(ctor_symbol_id: SymbolId) -> Arc<Signature>);
 db_getter!(get_elaboration : Elaboration(top: SymbolId) -> Arc<Elaboration>);
 db_getter!(get_ports_of : PortsOf(symbol_id: SymbolId) -> Arc<Vec<Port>>);

@@ -84,6 +84,19 @@ impl SymbolTable {
             .collect()
     }
 
+    /// Top-level items declared in one package, in symbol-table order.
+    /// Callers iterating one package's items repeatedly (the per-package
+    /// checks) should fetch this once and share the result: `items()`
+    /// clones every symbol's `BString` name fields, so re-calling it per
+    /// helper adds up.
+    pub fn items_in(&self, package: PackageId) -> Vec<Symbol> {
+        self.symbols
+            .values()
+            .filter(|val| val.kind.is_item() && val.package() == package)
+            .cloned()
+            .collect()
+    }
+
     pub fn typedefs(&self) -> Vec<Symbol> {
         self.symbols
             .values()
