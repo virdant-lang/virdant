@@ -1,0 +1,70 @@
+use crate::grammar::Alternative;
+use crate::grammar::Grammar;
+use crate::grammar::Item;
+use crate::grammar::Rule;
+use crate::grammar::Suffix;
+use crate::grammar::Tok;
+
+grammar;
+
+extern {
+    type Location = usize;
+
+    enum Tok {
+        Ident => Tok::Ident(<String>),
+        Str => Tok::Str(<String>),
+
+        ":=" => Tok::Assign,
+        "|" => Tok::Pipe,
+        "?" => Tok::Question,
+        "*" => Tok::Star,
+        "+" => Tok::Plus,
+        "(" => Tok::LParen,
+        ")" => Tok::RParen,
+        ";" => Tok::Semicolon,
+    }
+}
+
+pub Grammar: Grammar = {
+    <rules:Rule*> => Grammar { rules },
+}
+
+pub Rule: Rule = {
+    <name:Ident> ":=" <alternatives:Alternatives> ";" => Rule {
+        name,
+        alternatives,
+    },
+}
+
+pub Alternatives: Vec<Alternative> = {
+    <first:Alternative> <rest:("|" Alternative)*> => {
+        let mut alternatives = vec![first];
+        alternatives.extend(rest.into_iter().map(|(_, alternative)| alternative));
+        alternatives
+    },
+}
+
+pub Alternative: Alternative = {
+    <items:Item+> => Alternative(items),
+}
+
+pub Item: Item = {
+    <atom:Atom> <suffix:Suffix?> => match suffix {
+        Some(Suffix::Opt) => Item::Opt(Box::new(atom)),
+        Some(Suffix::Star) => Item::Star(Box::new(atom)),
+        Some(Suffix::Plus) => Item::Plus(Box::new(atom)),
+        None => atom,
+    },
+}
+
+pub Suffix: Suffix = {
+    "?" => Suffix::Opt,
+    "*" => Suffix::Star,
+    "+" => Suffix::Plus,
+}
+
+pub Atom: Item = {
+    <text:Str> => Item::T(text),
+    <name:Ident> => Item::Nt(name),
+    "(" <items:Item+> ")" => Item::Group(items),
+}

@@ -2135,8 +2135,11 @@ dependencies = [
  "bstr",
  "clap",
  "indexmap",
- "lalrpop 0.23.2",
+ "lalrpop 0.23.1",
+ "lalrpop-util 0.23.2",
  "logos 0.16.2",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

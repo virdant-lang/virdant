@@ -1,0 +1,25 @@
+//> A small calculator grammar, in the EBNF-ish style of GRAMMAR.txt.
+//
+Calc :=
+    Expr
+  | (Expr ";")+;
+
+Expr :=
+      Expr "+" Term
+    | Expr "-" Term
+    | Term;
+
+Term :=
+      Term "*" Factor
+    | Term "/" Factor
+    | Factor;
+
+Factor :=
+      "-" Factor
+    | Primary;
+
+Primary :=
+      Nat
+    | "(" Expr ")";
+
+Nat := "Nat";

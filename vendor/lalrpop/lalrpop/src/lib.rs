@@ -25,15 +25,22 @@ mod log;
 mod api;
 mod build;
 mod collections;
+#[allow(missing_docs)]
 mod file_text;
+#[allow(missing_docs)]
 mod grammar;
 mod kernel_set;
 mod lexer;
+#[allow(missing_docs)]
 mod lr1;
 mod message;
+#[allow(missing_docs)]
 mod normalize;
+#[allow(missing_docs)]
 mod parser;
+#[allow(missing_docs)]
 mod session;
+#[allow(missing_docs)]
 mod tls;
 mod tok;
 mod util;
@@ -45,6 +52,15 @@ mod test_util;
 
 pub use crate::api::Configuration;
 pub use crate::api::process_root;
+pub use crate::file_text::FileText;
+pub use crate::grammar::repr::{Grammar as ReprGrammar, NonterminalString, Production, Symbol};
+pub use crate::lr1::{
+    Action, Conflict, Item, Lr1Result, Lr1State, Lr1Tls, Token, TokenSet, build_states,
+};
+pub use crate::normalize::normalize;
+pub use crate::parser::parse_grammar;
+pub use crate::session::Session;
+pub use crate::tls::Tls;
 #[allow(deprecated)]
 pub use crate::api::process_root_unconditionally;
 pub use crate::api::process_src;

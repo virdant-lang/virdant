@@ -20,8 +20,9 @@ use std::io::{self, Write};
 #[cfg(test)]
 mod interpret;
 
-pub use self::core::Lr1Result;
+pub use self::core::{Action, Conflict, Item, Lr1Result, Lr1State};
 pub use self::error::report_error;
+pub use self::lookahead::{Token, TokenSet};
 pub use self::tls::Lr1Tls;
 
 pub fn build_states(grammar: &Grammar, start: NonterminalString) -> Lr1Result<'_> {

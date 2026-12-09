@@ -1,4 +1,5 @@
 use bstr::BStr;
+use bstr::ByteSlice;
 
 use clap::Parser;
 
@@ -21,6 +22,13 @@ enum Command {
         #[arg(long)]
         color: bool,
     },
+    Grammar {
+        path: String,
+        #[arg(long)]
+        table: bool,
+        #[arg(long, requires = "table")]
+        json: bool,
+    },
 }
 
 const RESET: &str = "\x1b[0m";
@@ -29,6 +37,33 @@ fn main() {
     let args = Args::parse();
 
     match args.command {
+        Command::Grammar { path, table, json } => {
+            let (_name, text) = Source::load_file(&path);
+            match virdant_parse::grammar::parse_grammar(text.to_str().unwrap()) {
+                Ok(grammar) => {
+                    if table {
+                        let rendered = if json {
+                            virdant_parse::grammar::table::render_table_json(&grammar)
+                        } else {
+                            virdant_parse::grammar::table::render_table(&grammar)
+                        };
+                        match rendered {
+                            Ok(table) => println!("{table}"),
+                            Err(error) => {
+                                eprintln!("{error}");
+                                std::process::exit(1);
+                            }
+                        }
+                    } else {
+                        println!("{grammar:#?}");
+                    }
+                }
+                Err(error) => {
+                    eprintln!("{error}");
+                    std::process::exit(1);
+                }
+            }
+        }
         Command::Tokenize { path, color } => {
             let (_name, text) = Source::load_file(&path);
             let source = Source::new(PackageId::new(0), text);
