@@ -8,7 +8,7 @@ use crate::analysis::Location;
 use crate::analysis::domain::Domain;
 use crate::analysis::symbols::{Symbol, SymbolId, SymbolKind};
 use crate::common::source::{LineCol, Region, Span};
-use crate::common::{ChannelDir, ComponentKind, Flow, PortDir, SocketRole};
+use crate::common::{ChannelDir, ComponentKind, Flow, Id, PortDir, SocketRole};
 use crate::db::Builder;
 use crate::diagnostics::{self, Diagnostic};
 use crate::package::PackageId;
@@ -19,7 +19,7 @@ use crate::types::Type;
 use crate::types::substitute::substitute;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub struct ElementId(u32);
+pub struct ElementId(Id);
 
 impl ElementId {
     pub fn index(self) -> usize {
@@ -553,7 +553,7 @@ impl ElementAnalysis {
         element: Element,
     ) -> ElementId {
         let id = element.id;
-        debug_assert_eq!(id, ElementId(self.elements.len() as u32));
+        debug_assert_eq!(id, ElementId(self.elements.len() as Id));
         self.elements.insert(id, element);
         self.canonical.insert(id, path.clone());
         self.parents.insert(id, Some(parent));
@@ -581,7 +581,7 @@ impl ElementAnalysis {
             );
             return existing;
         }
-        let id = ElementId(self.elements.len() as u32);
+        let id = ElementId(self.elements.len() as Id);
         let element = Element {
             id,
             kind,
@@ -630,7 +630,7 @@ impl ElementAnalysis {
         let leaf = segments.last().unwrap().clone();
         let mut path = self.canonical.get(&parent).unwrap().clone();
         path.push(leaf);
-        let id = ElementId(self.elements.len() as u32);
+        let id = ElementId(self.elements.len() as Id);
         let mut element = template.clone();
         element.id = id;
         self.insert(parent, path.clone(), element);
@@ -813,7 +813,7 @@ fn build_flat_analysis(builder: &mut Builder, moddef: SymbolId) -> FlatAnalysis 
     for stmt in item_ast.children() {
         match stmt.payload() {
             AstNodePayload::Component(component) => {
-                let id = ElementId(flat.components.len() as u32);
+                let id = ElementId(flat.components.len() as Id);
                 let path = parsing.string(component.name.text).to_owned();
                 let typ_node = stmt.typ().unwrap();
                 let typ = builder.get_type_at(typ_node.location());
@@ -976,7 +976,7 @@ fn build_flat_analysis(builder: &mut Builder, moddef: SymbolId) -> FlatAnalysis 
                             if !matches!(component.kind, ComponentKind::Incoming | ComponentKind::Outgoing | ComponentKind::OutgoingWire | ComponentKind::OutgoingReg | ComponentKind::Bus) {
                                 continue;
                             }
-                            let id = ElementId(flat.components.len() as u32);
+                            let id = ElementId(flat.components.len() as Id);
                             let port_name = submodule_parsing.string(component.name.text);
                             let path = bstr::BString::from(
                                 format!("{}.{}", instance_name.to_str_lossy(), port_name.to_str_lossy()).into_bytes()
@@ -1092,7 +1092,7 @@ fn build_flat_analysis(builder: &mut Builder, moddef: SymbolId) -> FlatAnalysis 
                                 None
                             };
                             for (channel_stmt, channel, typ) in channel_decls {
-                                let id = ElementId(flat.components.len() as u32);
+                                let id = ElementId(flat.components.len() as Id);
 
                                 let channel_name = socket_def_parsing.string(channel.name.text);
                                 let path = bstr::BString::from(
@@ -1242,7 +1242,7 @@ fn build_flat_analysis(builder: &mut Builder, moddef: SymbolId) -> FlatAnalysis 
                     None
                 };
                 for (socket_stmt, channel, typ) in channel_decls {
-                    let id = ElementId(flat.components.len() as u32);
+                    let id = ElementId(flat.components.len() as Id);
 
                     let port_name = socket_parsing.string(channel.name.text);
                     let path = bstr::BString::from(
@@ -1324,7 +1324,7 @@ fn build_flat_analysis(builder: &mut Builder, moddef: SymbolId) -> FlatAnalysis 
                     if components_seen.contains(&platform_port.name) {
                         continue;
                     }
-                    let id = ElementId(flat.components.len() as u32);
+                    let id = ElementId(flat.components.len() as Id);
                     let (flow, kind, default_expr) = match platform_port.dir {
                         PortDir::Input => (Flow::Source, Some(ComponentKind::Incoming), None),
                         PortDir::Output => match platform_port.default_expr {

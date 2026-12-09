@@ -6,14 +6,14 @@
 use bstr::{BStr, BString, ByteSlice};
 
 use crate::analysis::Location;
-use crate::common::{ComponentKind, DriverType, Strength};
+use crate::common::{ComponentKind, DriverType, Id, Strength};
 use crate::package::PackageId;
 use crate::common::source::{Region, Span};
 use crate::syntax::payload::{self, AstNodePayload};
 use crate::syntax::parsing::{InternedString, Parsing};
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
-pub struct AstNodeId(pub u16);
+pub struct AstNodeId(pub Id);
 
 /// The `on`-clause of a component or memory declaration, as written:
 /// either `on <CLOCK>` or the bare `async` modifier.

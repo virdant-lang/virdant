@@ -9,6 +9,7 @@ use bstr::ByteSlice as _;
 
 use indexmap::IndexSet;
 
+use crate::common::Id;
 use crate::diagnostics::{self, Diagnostic};
 use crate::package::PackageId;
 use crate::common::source::{LineCol, Region, Source, SourceOffset, Span};
@@ -28,7 +29,7 @@ pub type ParseError = lalrpop_util::ErrorRecovery<SourceOffset, Token, TokenErro
 /// converted table. No line-col conversion happens during the parse;
 /// all recorded offsets are converted in one linear sweep at the end.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct SpanId(u32);
+pub struct SpanId(Id);
 
 #[derive(Debug)]
 pub struct Parsing {
@@ -491,7 +492,7 @@ impl ParseState {
     /// Grammar actions call this for every node and payload span; the
     /// offsets are converted all at once at the end of `parse`.
     fn record_span(&mut self, ll: SourceOffset, rr: SourceOffset) -> SpanId {
-        let id = SpanId(self.span_ranges.len() as u32);
+        let id = SpanId(self.span_ranges.len() as Id);
         self.span_ranges.push((ll, rr));
         id
     }
@@ -547,7 +548,7 @@ impl Parsing {
     }
 
     pub fn root(&self) -> AstNode<'_> {
-        let root_node_id = AstNodeId((self.payloads.len() - 1) as u16);
+        let root_node_id = AstNodeId((self.payloads.len() - 1) as Id);
         self.ast_node(root_node_id)
     }
 
@@ -643,7 +644,7 @@ impl Parsing {
     }
 
     pub fn dump(&self) {
-        let root_node_id = AstNodeId((self.payloads.len() - 1) as u16);
+        let root_node_id = AstNodeId((self.payloads.len() - 1) as Id);
         self.dump_level(root_node_id, 0);
     }
 

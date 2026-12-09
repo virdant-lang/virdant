@@ -9,6 +9,7 @@ use indexmap::IndexMap;
 use std::sync::Arc;
 
 use crate::analysis::PackageAnalysis;
+use crate::common::Id;
 use crate::db::Builder;
 use crate::diagnostics;
 use crate::package::{PackageId, PackageTable};
@@ -38,7 +39,7 @@ pub struct Symbol {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
-pub struct SymbolId(pub u32);
+pub struct SymbolId(pub Id);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SymbolKind {

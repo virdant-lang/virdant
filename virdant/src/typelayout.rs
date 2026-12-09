@@ -40,7 +40,7 @@ use bstr::{BStr, BString, ByteSlice};
 use indexmap::IndexMap;
 
 use crate::analysis::symbols::SymbolId;
-use crate::common::Width;
+use crate::common::{Id, Width};
 use crate::db::Db;
 use crate::sim::BitPat;
 use crate::common::TypeScheme;
@@ -65,7 +65,13 @@ pub struct Slot {
 /// `u32`, so `Value`s can carry their type tag as four bytes instead
 /// of a heap-allocated `Type` tree.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct TypeId(u32);
+pub struct TypeId(Id);
+
+impl TypeId {
+    pub fn new(_0: Id) -> Self {
+        Self(_0)
+    }
+}
 
 /// The `Type` -> `TypeId` intern table.  Built once during index
 /// construction (seeded from the elaboration or an explicit type list),
@@ -89,7 +95,7 @@ impl TypeInterner {
         if let Some(&id) = self.ids.get(typ) {
             return id;
         }
-        let id = TypeId(self.types.len() as u32);
+        let id = TypeId(self.types.len() as Id);
         self.types.push(typ.clone());
         self.ids.insert(typ.clone(), id);
         id

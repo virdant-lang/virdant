@@ -3,8 +3,10 @@
 use bstr::{BStr, BString, ByteSlice};
 use indexmap::IndexMap;
 
+use crate::common::Id;
+
 #[derive(Copy, Clone, Eq, PartialEq, Hash)]
-pub struct PackageId(u16);
+pub struct PackageId(Id);
 
 impl std::fmt::Debug for PackageId {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -24,7 +26,7 @@ impl PackageTable {
         let by_name: IndexMap<BString, PackageId> = names
             .iter()
             .enumerate()
-            .map(|(i, name)| (name.clone(), PackageId(i as u16)))
+            .map(|(i, name)| (name.clone(), PackageId(i as Id)))
             .collect();
         let builtin = by_name[BStr::new("builtin")];
         PackageTable { names, by_name, builtin }
@@ -39,7 +41,7 @@ impl PackageTable {
     }
 
     pub fn ids(&self) -> impl Iterator<Item = PackageId> + '_ {
-        (0..self.names.len() as u16).map(PackageId)
+        (0..self.names.len() as Id).map(PackageId)
     }
 
     pub fn builtin(&self) -> PackageId {

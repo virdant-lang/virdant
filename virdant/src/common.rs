@@ -6,6 +6,8 @@ pub mod graph;
 pub mod union;
 pub mod source;
 
+pub type Id = u32;
+
 pub type Width = u16;
 pub type WordValue = u64;
 

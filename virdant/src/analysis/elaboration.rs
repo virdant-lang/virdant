@@ -16,7 +16,7 @@ use crate::analysis::element::resolve_it_path_to_owned;
 use crate::analysis::drivers::{Driver, DriverAnalysis};
 use crate::analysis::memory_image::{memory_image_annotation, MemoryImage};
 use crate::analysis::symbols::SymbolId;
-use crate::common::{ComponentKind, DriverType, SocketRole};
+use crate::common::{ComponentKind, DriverType, Id, SocketRole};
 use crate::db::Builder;
 use crate::syntax::payload::AstNodePayload;
 use crate::common::Flow;
@@ -138,13 +138,13 @@ struct DriverSite {
 }
 
 #[derive(Debug, Clone, Copy, Eq, PartialEq, Hash)]
-pub struct SignalId(usize);
+pub struct SignalId(Id);
 
 impl SignalId {
     /// Dense 0-based index assigned by `build_elaboration`.  Suitable for
     /// indexing into a `Vec` sized to `Elaboration::components().len()`.
     pub fn index(self) -> usize {
-        self.0
+        self.0 as usize
     }
 }
 
@@ -158,7 +158,7 @@ impl Elaboration {
     pub fn resolve<P: AsRef<BStr>>(&self, path: P) -> Option<&ElaboratedComponent> {
         self.path_to_id
             .get(path.as_ref())
-            .map(|id| &self.components[id.0])
+            .map(|id| &self.components[id.index()])
     }
 
     pub fn components(&self) -> &[ElaboratedComponent] {
@@ -174,20 +174,20 @@ impl Elaboration {
         &self,
         elaborated_component_id: SignalId,
     ) -> &ElaboratedComponent {
-        &self.components[elaborated_component_id.0]
+        &self.components[elaborated_component_id.index()]
     }
 
     pub fn dump(&self) {
         for component in &self.components {
             let alias_str = if let Some(alias_id) = &component.alias {
-                let alias = &self.components[alias_id.0];
+                let alias = &self.components[alias_id.index()];
                 format!(" (alias: {})", &alias.path)
             } else {
                 String::new()
             };
 
             let clock_str = if let Some(clock_id) = &component.clock {
-                let clock = &self.components[clock_id.0];
+                let clock = &self.components[clock_id.index()];
                 format!(" (on: {})", &clock.path)
             } else {
                 String::new()
@@ -383,7 +383,7 @@ fn elaborate_module(
                     .resolve_dotted(name)
                     .and_then(|id| driver_analysis.initials().get(&id)?.first().cloned());
 
-                let id = SignalId(components.len());
+                let id = SignalId(components.len() as Id);
                 let clock = if let Some(clock_node) = stmt.clock() {
                     // Resolve the clock reference (e.g. `clock` in `reg x : T on clock`)
                     // to the SignalId of the already-accumulated clock component
@@ -395,7 +395,7 @@ fn elaborate_module(
                         components
                             .iter()
                             .position(|c| c.path == full_path)
-                            .map(SignalId)
+                            .map(|i| SignalId(i as Id))
                     })
                 } else if (component.kind == ComponentKind::Reg
                     || component.kind == ComponentKind::OutgoingReg
@@ -603,7 +603,7 @@ fn elaborate_module(
                         ),
                     };
                     let (driver, driver_site) = found.unzip();
-                    let id = SignalId(components.len());
+                    let id = SignalId(components.len() as Id);
                     // Socket-body drivers are written in the module
                     // that declares the socket instance; parent-driven
                     // channels resolve in the parent module's scope (the
@@ -665,7 +665,7 @@ fn elaborate_module(
         if let Some(clock_id) = components
             .iter()
             .position(|c| c.path == full_path)
-            .map(SignalId)
+            .map(|i| SignalId(i as Id))
         {
             components[reg_index].clock = Some(clock_id);
         }
@@ -709,7 +709,7 @@ fn elaborate_module(
         } else {
             BString::from(prefix)
         };
-        let id = SignalId(components.len());
+        let id = SignalId(components.len() as Id);
         components.push(ElaboratedComponent {
             id,
             path,
@@ -746,7 +746,7 @@ pub(crate) fn build_elaboration(builder: &mut Builder, top: SymbolId) -> Arc<Ela
     let path_to_id: IndexMap<BString, SignalId> = components
         .iter()
         .enumerate()
-        .map(|(i, c)| (c.path.clone(), SignalId(i)))
+        .map(|(i, c)| (c.path.clone(), SignalId(i as Id)))
         .collect();
 
     // Resolve the socket connections (`a :=: b`): each pair routes the

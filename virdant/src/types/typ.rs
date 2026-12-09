@@ -4,7 +4,7 @@
 //! parameter), with `Display` and `Debug` implementations.
 
 use crate::analysis::symbols::SymbolId;
-use crate::common::Width;
+use crate::common::{Id, Width};
 
 /// Identifies a generic parameter of a generic type definition by its
 /// (0-based) position in the definition's parameter declaration list.
@@ -14,7 +14,7 @@ use crate::common::Width;
 /// written); mono artifacts (codegen, simulation, widths) must never
 /// contain one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub struct ParamId(pub u32);
+pub struct ParamId(pub Id);
 
 /// The kind of a generic parameter declared by a generic definition
 /// (`[T : Type]` or `[n : Nat]`).

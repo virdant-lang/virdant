@@ -13,7 +13,7 @@ use indexmap::{IndexMap, IndexSet};
 
 use crate::analysis::location::Location;
 use crate::analysis::symbols::{SymbolId, SymbolTable, Symbol, SymbolKind};
-use crate::common::{TypeScheme, Width, WordValue};
+use crate::common::{Id, TypeScheme, Width, WordValue};
 use crate::types::typ::{Kind, ParamId};
 
 use std::sync::Arc;
@@ -49,7 +49,7 @@ pub struct TypeDef {
 }
 
 #[derive(Debug, Clone, Copy, Hash, PartialEq, Eq)]
-pub struct TypeId(usize);
+pub struct TypeId(Id);
 
 #[derive(Debug)]
 pub struct TypeIndex {
@@ -454,7 +454,7 @@ impl TypeIndex {
     pub fn type_at(&self, location: Location) -> Option<&Type> {
         self.typ_at_location
             .get(&location)
-            .map(|type_id| &self.typs[type_id.0])
+            .map(|type_id| &self.typs[type_id.0 as usize])
     }
 
     pub fn type_id_at(&self, location: Location) -> Option<TypeId> {
@@ -469,7 +469,7 @@ impl TypeIndex {
 
     fn insert(&mut self, location: Location, typ: Type) {
         let idx = self.typs.insert_full(typ).0;
-        self.typ_at_location.insert(location, TypeId(idx));
+        self.typ_at_location.insert(location, TypeId(idx as Id));
     }
 
     /// The `GenericsParams` child of a Type (or instantiation) node, if any.
@@ -566,7 +566,7 @@ impl TypeIndex {
                     ));
                     return;
                 }
-                self.insert(node.location(), Type::Param(ParamId(index as u32)));
+                self.insert(node.location(), Type::Param(ParamId(index as Id)));
                 return;
             }
         }
