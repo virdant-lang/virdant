@@ -25,11 +25,6 @@
 <ul class="dep-list">
 <li><a href="parsing.html"><code>Parsing</code></a></li><li><a href="symbol-table.html"><code>SymbolTable</code></a></li><li><a href="type-at.html"><code>TypeAt</code></a></li></ul>
 
-<h2>Depended on by</h2>
-<ul class="dep-list">
-<li><a href="typing.html"><code>Typing</code></a></li>
-</ul>
-
 <h2>Summary</h2>
 <p>Guards on the symbol kind: only <code>StructDef</code> items have fields; anything else returns an empty vector. For a struct, it iterates the direct <code>Field</code> children of the struct's AST node, looks each field's symbol up as a child slot of the struct's symbol, and resolves the field's type annotation with <a href="type-at.html"><code>TypeAt</code></a>. Used wherever struct field structure matters: type checking of field access expressions, constructor signatures, and display.</p>
 

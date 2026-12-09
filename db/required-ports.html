@@ -24,9 +24,6 @@
 <ul class="dep-list">
 <li><a href="element-analysis.html"><code>ElementAnalysis</code></a></li><li><a href="platform-for.html"><code>PlatformFor</code></a></li><li><a href="ports-of.html"><code>PortsOf</code></a></li></ul>
 
-<h2>Depended on by</h2>
-<p>No queries depend on this one.</p>
-
 <h2>Summary</h2>
 <p>First resolves the module's platform with <a href="platform-for.html"><code>PlatformFor</code></a>; with no platform (or a failed resolution) the requirement is empty. Otherwise it lists the platform's ports with <a href="ports-of.html"><code>PortsOf</code></a> and subtracts the module's own declared ports. A platform port counts as satisfied only when the module declares a port of that path in its own body — a declared (non-synthetic) element whose kind <code>is_port()</code>. Synthetic ports (the platform ports <a href="element-analysis.html"><code>ElementAnalysis</code></a> inherits on the module's behalf) are excluded by construction, so <code>missing</code> is exactly the set of ports the "add missing platform ports" quickfix should offer — and also the set element-analysis would synthesize, except that synthesis additionally skips <code>Bidir</code> and default-less <code>outgoing</code> ports (which cannot be synthesized).</p>
 

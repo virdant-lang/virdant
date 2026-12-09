@@ -24,9 +24,6 @@
 <ul class="dep-list">
 <li><a href="element-analysis.html"><code>ElementAnalysis</code></a></li><li><a href="packages.html"><code>Packages</code></a></li><li><a href="parsing.html"><code>Parsing</code></a></li><li><a href="symbol-table.html"><code>SymbolTable</code></a></li></ul>
 
-<h2>Depended on by</h2>
-<p>No queries depend on this one.</p>
-
 <h2>Summary</h2>
 <p>The strategy splits on the target's symbol kind. For elements of a moddef — components, submodules, sockets — the reference set lives in the parent moddef's <a href="element-analysis.html"><code>ElementAnalysis</code></a>, which already resolved every expression path (including dotted field-access paths); entries are filtered to the target element and classified by reference kind. For items (moddefs, structdefs, socketdefs, platforms, …), the build walks every package's parse tree and keeps every <code>Ofness</code> node whose (qualified or unqualified) name resolves, via <code>SymbolTable::resolve_item</code>, to the target. Resolution, not spelling: a bare name in a package that merely <em>imports</em> the target's package does not count, since bare names never resolve into imported packages. Synthetic elements (platform-inherited ports) have no <code>SymbolId</code> in the symbol table, so they cannot be reference targets. Used by rename and find-references tooling.</p>
 

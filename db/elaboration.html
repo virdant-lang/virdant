@@ -27,9 +27,6 @@
 <ul class="dep-list">
 <li><a href="dependency-graph.html"><code>DependencyGraph</code></a></li><li><a href="driver-analysis.html"><code>DriverAnalysis</code></a></li><li><a href="element-analysis.html"><code>ElementAnalysis</code></a></li><li><a href="packages.html"><code>Packages</code></a></li><li><a href="parsing.html"><code>Parsing</code></a></li><li><a href="symbol-table.html"><code>SymbolTable</code></a></li><li><a href="type-at.html"><code>TypeAt</code></a></li><li><a href="type-index.html"><code>TypeIndex</code></a></li></ul>
 
-<h2>Depended on by</h2>
-<p>No queries depend on this one.</p>
-
 <h2>Summary</h2>
 <p>Elaboration inlines submodule and socket instantiations recursively: it walks the top module's statements, and for each instance walks the child module's body under a prefixed path, accumulating one <code>ElaboratedComponent</code> per signal. Each component records its type (resolved with <a href="type-at.html"><code>TypeAt</code></a>), its driver copied from the owning module's <a href="driver-analysis.html"><code>DriverAnalysis</code></a> (with the site — which module and element the driver statement belongs to — since <code>incoming</code> ports and parent-driven socket channels are driven from the parent), its driver scope, memory depth and image annotation, and the mono type arguments of its generic instance. The walk does <em>not</em> call <code>Elaboration</code> recursively for children; everything is inlined in one pass. After the walk, <code>:=:</code> socket connections are resolved into aliases between channel pairs, and any component whose driver is a bare reference expression gets an alias to the <code>SignalId</code> it names — with the reference's meaning taken from the writing module's <a href="dependency-graph.html"><code>DependencyGraph</code></a> rather than re-resolved here, so elaboration agrees with every other analysis about what <code>it</code> and shadowed names mean.</p>
 

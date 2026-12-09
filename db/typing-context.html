@@ -25,11 +25,6 @@
 <ul class="dep-list">
 <li><a href="element-analysis.html"><code>ElementAnalysis</code></a></li><li><a href="typedefs.html"><code>TypeDefs</code></a></li></ul>
 
-<h2>Depended on by</h2>
-<ul class="dep-list">
-<li><a href="typing.html"><code>Typing</code></a></li>
-</ul>
-
 <h2>Summary</h2>
 <p>Before a driver expression can be checked, its free names must resolve to something: a component of the enclosing item, with a flow direction and a type. This query produces that scope once per item, derived from the item's <a href="element-analysis.html"><code>ElementAnalysis</code></a>, so every expression root of the item starts from the same bindings. Component paths are flattened into dotted strings exactly as the <a href="element-analysis.html"><code>ElementAnalysis</code></a> spells them (<code>sub.a</code>, <code>sock.chan</code>), and a component whose declared type failed to resolve simply carries <code>None</code> as its type — the missing type is reported elsewhere. A <a href="typedefs.html"><code>TypeDefs</code></a> fetch is also made today but its result is not yet used (a <code>TODO</code> in the source reserves it for future use).</p>
 

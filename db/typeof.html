@@ -19,10 +19,6 @@
 <ul class="dep-list">
 <li><a href="expr-roots.html"><code>ExprRoots</code></a></li><li><a href="location-region.html"><code>LocationRegion</code></a></li><li><a href="parsing.html"><code>Parsing</code></a></li><li><a href="symbol-table.html"><code>SymbolTable</code></a></li><li><a href="typing.html"><code>Typing</code></a></li></ul>
 
-<h2>Depended on by</h2>
-<ul class="dep-list">
-<li><a href="match-coverage.html"><code>MatchCoverage</code></a></li><li><a href="missing-match-cases.html"><code>MissingMatchCases</code></a></li><li><a href="typing.html"><code>Typing</code></a></li></ul>
-
 <h2>Summary</h2>
 <p>This is the direct "what type is this expression" question, as opposed to <a href="type-at.html"><code>TypeAt</code></a>, which answers the same question for type <em>annotations</em>. It locates the enclosing expression root, pulls that root's full <a href="typing.html"><code>Typing</code></a> result (running type checking and inference for it if it has not run yet), and reads the node's annotation. Because the whole root's typing is memoized, subsequent questions about sibling expressions in the same root are cache hits. Failure is reported as diagnostics rather than a panic, so callers can degrade gracefully on erroneous input.</p>
 

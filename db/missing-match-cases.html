@@ -25,9 +25,6 @@
 <ul class="dep-list">
 <li><a href="ctor-signature.html"><code>CtorSignature</code></a></li><li><a href="element-analysis.html"><code>ElementAnalysis</code></a></li><li><a href="location-region.html"><code>LocationRegion</code></a></li><li><a href="packages.html"><code>Packages</code></a></li><li><a href="parsing.html"><code>Parsing</code></a></li><li><a href="symbol-location.html"><code>SymbolLocation</code></a></li><li><a href="symbol-table.html"><code>SymbolTable</code></a></li><li><a href="type-index.html"><code>TypeIndex</code></a></li><li><a href="typeof.html"><code>Typeof</code></a></li></ul>
 
-<h2>Depended on by</h2>
-<p>No queries depend on this one.</p>
-
 <h2>Summary</h2>
 <p>Where <a href="match-coverage.html"><code>MatchCoverage</code></a> reports missing cases as diagnostic text, this query exposes them as structured <code>MissingCase</code> values a client can turn into edit actions. It locates the item containing the queried location (via <code>item_for</code>), collects the item's <code>match</code> nodes exactly as <a href="match-coverage.html"><code>MatchCoverage</code></a> does, finds the one at the queried location, and runs the same shared coverage checker — so the quickfix suggestions and the compiler's "not covered" diagnostics can never diverge. The result is empty when the match is exhaustive, has an <code>else</code> (which covers everything), is exempt from exhaustiveness checking, or its subject fails to typecheck.</p>
 

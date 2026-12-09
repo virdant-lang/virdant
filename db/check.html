@@ -19,9 +19,6 @@
 <ul class="dep-list">
 <li><a href="check-package.html"><code>CheckPackage</code></a></li><li><a href="cross-package-checks.html"><code>CrossPackageChecks</code></a> (its build function is invoked directly)</li><li><a href="packages.html"><code>Packages</code></a></li></ul>
 
-<h2>Depended on by</h2>
-<p>No queries depend on this one.</p>
-
 <h2>Summary</h2>
 <p>This is the top-level "compile and tell me everything wrong" query. It concatenates one <a href="check-package.html"><code>CheckPackage</code></a> per package (from <a href="packages.html"><code>Packages</code></a>) with the <a href="cross-package-checks.html"><code>CrossPackageChecks</code></a> result — the build function calls <code>cross_package_checks</code> directly rather than through a memoized getter — then finalizes the set: duplicate <code>ReferencedWhileNotPub</code> warnings (which several independent analyses can emit for the same item/package/referencing-package triple) are collapsed, and the remaining diagnostics are ordered by source region. Clients that only need one package's diagnostics should prefer <a href="diagnostics-for.html"><code>DiagnosticsFor</code></a>, which avoids materializing the whole project's set.</p>
 

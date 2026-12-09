@@ -19,9 +19,6 @@
 <ul class="dep-list">
 <li><a href="expr-roots.html"><code>ExprRoots</code></a></li><li><a href="location-region.html"><code>LocationRegion</code></a></li><li><a href="parsing.html"><code>Parsing</code></a></li><li><a href="symbol-table.html"><code>SymbolTable</code></a></li></ul>
 
-<h2>Depended on by</h2>
-<p>No queries depend on this one.</p>
-
 <h2>Summary</h2>
 <p>This query answers the inverse of <a href="expr-roots.html"><code>ExprRoots</code></a>: given any expression node, it walks up the AST until it reaches a node that <a href="expr-roots.html"><code>ExprRoots</code></a> listed for the containing item, and returns that root. It only exists as its own query because every caller that resolves a location to a typing needs to agree on the same root lookup. It is infallible by design: if no ancestor is an expression root, the build function dumps the AST state and panics — such a location cannot occur in a valid expression query, and a panic is easier to debug than a silent <code>None</code> flowing into the typing engine.</p>
 

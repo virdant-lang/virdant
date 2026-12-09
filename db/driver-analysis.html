@@ -25,10 +25,6 @@
 <ul class="dep-list">
 <li><a href="element-analysis.html"><code>ElementAnalysis</code></a></li><li><a href="parsing.html"><code>Parsing</code></a></li><li><a href="symbol-table.html"><code>SymbolTable</code></a></li></ul>
 
-<h2>Depended on by</h2>
-<ul class="dep-list">
-<li><a href="check-drivers.html"><code>CheckDrivers</code></a></li><li><a href="check-initial.html"><code>CheckInitial</code></a></li><li><a href="cross-package-checks.html"><code>CrossPackageChecks</code></a></li><li><a href="elaboration.html"><code>Elaboration</code></a></li></ul>
-
 <h2>Summary</h2>
 <p>Walks the module's statement tree and records, for every component, how it is driven: a plain continuous or latched expression, a write to one word of a memory, a bidirectional socket link, or a structured <code>when</code>/<code>match</code> driver tree. The walk recurses into it-blocks of submodule and socket instances (with <code>it</code> rewritten against the instance name), memory bodies and their <code>on &lt;clock&gt;</code> regions, and beta-reduces references through <code>let</code> bindings. Drivers for ports synthesized from a platform's <code>default &lt;EXPR&gt;</code> clause are added here too: a synthetic outgoing port with no driver of its own is driven by the platform's default expression (which may live in the platform's own package). The result feeds driver checking (<a href="check-drivers.html"><code>CheckDrivers</code></a>) and <a href="elaboration.html"><code>Elaboration</code></a>.</p>
 

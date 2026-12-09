@@ -26,9 +26,6 @@
 <ul class="dep-list">
 <li><a href="location-region.html"><code>LocationRegion</code></a></li><li><a href="packages.html"><code>Packages</code></a></li><li><a href="parsing.html"><code>Parsing</code></a></li><li><a href="symbol-table.html"><code>SymbolTable</code></a></li></ul>
 
-<h2>Depended on by</h2>
-<ul class="dep-list">
-<li><a href="check-package.html"><code>CheckPackage</code></a></li><li><a href="cross-package-checks.html"><code>CrossPackageChecks</code></a></li><li><a href="ctor-signature.html"><code>CtorSignature</code></a></li><li><a href="elaboration.html"><code>Elaboration</code></a></li><li><a href="element-analysis.html"><code>ElementAnalysis</code></a></li><li><a href="match-coverage.html"><code>MatchCoverage</code></a></li><li><a href="missing-match-cases.html"><code>MissingMatchCases</code></a></li><li><a href="type-at.html"><code>TypeAt</code></a></li><li><a href="type-check.html"><code>TypeCheck</code></a></li><li><a href="typing.html"><code>Typing</code></a></li></ul>
 <h2>Summary</h2>
 <p>The type index is the resolution pass for type <em>syntax</em>: it turns every written type expression (<code>Bit</code>, <code>Word[8]</code>, <code>Pipe[Word[8]]</code>, generic parameter references) into a <code>Type</code> value and remembers it by node location. All later type machinery — <a href="type-at.html"><code>TypeAt</code></a>, constructor signatures, struct fields, the typing passes — reads types from this pre-built index instead of re-resolving names. Because it is built from raw AST walks rather than from symbol lookups by the typing engine, it never re-runs type inference. The generic-parameter scopes of each item are tracked during the walk, so a bare <code>T</code> inside a generic def resolves to <code>Type::Param</code> rather than an item lookup.</p>
 

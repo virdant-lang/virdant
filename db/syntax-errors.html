@@ -19,9 +19,6 @@
 <ul class="dep-list">
 <li><a href="packages.html"><code>Packages</code></a></li><li><a href="parsing.html"><code>Parsing</code></a></li></ul>
 
-<h2>Depended on by</h2>
-<p>No queries depend on this one.</p>
-
 <h2>Summary</h2>
 <p>The build function iterates all packages from <a href="packages.html"><code>Packages</code></a>, pulls each <a href="parsing.html"><code>Parsing</code></a> (forcing every package to be parsed), and concatenates their diagnostics. It is a convenience aggregation: anyone wanting "all syntax errors in the project" gets them from one getter. Note that db.rs carries the comment <em>TODO is this even useful?</em> on this query — it is a candidate for removal or reshaping, so avoid building new features on top of it.</p>
 

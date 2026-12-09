@@ -19,10 +19,6 @@
 <ul class="dep-list">
 <li><a href="ctor-signature.html"><code>CtorSignature</code></a></li><li><a href="element-analysis.html"><code>ElementAnalysis</code></a></li><li><a href="expected-type.html"><code>ExpectedType</code></a></li><li><a href="parsing.html"><code>Parsing</code></a></li><li><a href="symbol-table.html"><code>SymbolTable</code></a></li><li><a href="type-at.html"><code>TypeAt</code></a></li><li><a href="typedef.html"><code>TypeDef</code></a></li></ul>
 
-<h2>Depended on by</h2>
-<ul class="dep-list">
-<li><a href="typing.html"><code>Typing</code></a></li>
-</ul>
 <h2>Summary</h2>
 <p>This query drives bidirectional type checking: <a href="typing.html"><code>Typing</code></a> fetches the expected type of each expression root and checks the expression against it rather than merely inferring. The answer depends entirely on the parent of the expression root: a driver or <code>initial</code> statement expects its target component's type (resolving <code>it</code>-references against the enclosing component/submodule/socket name); a component's or memory region's <code>on</code> clause expects <code>Clock</code>; an <code>if</code> guard expects <code>Bit</code>; a platform <code>default</code> clause expects the port's declared type; an enum enumerant value expects the enum's width as a word type. For nested scope forms the expected type is inherited: <code>if</code>/<code>match</code> arm bodies recurse on the enclosing scope's own expression root. An untyped <code>let</code> binding flows its type back from its first usage (beta-reduction), including through constructor payload positions, where <a href="ctor-signature.html"><code>CtorSignature</code></a> supplies the parameter type.</p>
 

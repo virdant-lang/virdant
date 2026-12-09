@@ -24,10 +24,6 @@
 <ul class="dep-list">
 <li><a href="parsing.html"><code>Parsing</code></a></li><li><a href="symbol-table.html"><code>SymbolTable</code></a></li><li><a href="type-index.html"><code>TypeIndex</code></a></li></ul>
 
-<h2>Depended on by</h2>
-<ul class="dep-list">
-<li><a href="expected-type.html"><code>ExpectedType</code></a></li><li><a href="match-coverage.html"><code>MatchCoverage</code></a></li><li><a href="missing-match-cases.html"><code>MissingMatchCases</code></a></li><li><a href="typing.html"><code>Typing</code></a></li></ul>
-
 <h2>Summary</h2>
 <p>Constructors are the way union and enum values are built and pattern-matched, and this query is their typed description. It uses the pre-built <a href="type-index.html"><code>TypeIndex</code></a> to resolve each parameter's type annotation — no type inference is re-run. A parameter whose type failed to resolve (a typo, or a parse error mid-edit) is skipped rather than crashing, so a half-written file still yields diagnostics. Consumers substitute generic parameters with the concrete type arguments of the instantiation via <code>types::substitute::substitute</code>.</p>
 

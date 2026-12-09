@@ -19,11 +19,6 @@
 <ul class="dep-list">
 <li><a href="ctor-signature.html"><code>CtorSignature</code></a></li><li><a href="element-analysis.html"><code>ElementAnalysis</code></a></li><li><a href="location-region.html"><code>LocationRegion</code></a></li><li><a href="packages.html"><code>Packages</code></a></li><li><a href="parsing.html"><code>Parsing</code></a></li><li><a href="symbol-location.html"><code>SymbolLocation</code></a></li><li><a href="symbol-table.html"><code>SymbolTable</code></a></li><li><a href="type-index.html"><code>TypeIndex</code></a></li><li><a href="typeof.html"><code>Typeof</code></a></li></ul>
 
-<h2>Depended on by</h2>
-<ul class="dep-list">
-<li><a href="check-package.html"><code>CheckPackage</code></a></li>
-</ul>
-
 <h2>Summary</h2>
 <p>The build collects every <code>match</code> node in the item's AST (threading the <code>it</code>-context of enclosing it-blocks through submodule, component, and socket bodies), determines each subject's type with <a href="typeof.html"><code>Typeof</code></a>, and hands the node to the shared coverage checker (<code>types::match_coverage::check_match_coverage</code>). The checker reports a non-exhaustive match (<code>MatchNotExhaustive</code>, with the missing cases spelled out), overlapping/unreachable arms (<code>MatchOverlappingArm</code>), multiple <code>else</code> clauses (<code>MatchMultipleElse</code>), an <code>else</code> that is not the last arm (<code>MatchElseNotLast</code>), and a redundant <code>else</code> after an exhaustive match (<code>MatchRedundantElse</code>). The same checker (and renderer) also backs the structured <a href="missing-match-cases.html"><code>MissingMatchCases</code></a> query consumed by the <code>vir ls</code> "Add missing match cases" quickfix, so the quickfix suggestions always agree with the diagnostics. Called per item from <a href="check-package.html"><code>CheckPackage</code></a>.</p>
 

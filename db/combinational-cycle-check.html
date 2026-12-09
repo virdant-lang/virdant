@@ -19,11 +19,6 @@
 <ul class="dep-list">
 <li><a href="dependency-graph.html"><code>DependencyGraph</code></a></li><li><a href="dependson-analysis.html"><code>DependsonAnalysis</code></a></li><li><a href="element-analysis.html"><code>ElementAnalysis</code></a></li><li><a href="location-region.html"><code>LocationRegion</code></a></li><li><a href="parsing.html"><code>Parsing</code></a></li><li><a href="symbol-location.html"><code>SymbolLocation</code></a></li><li><a href="symbol-table.html"><code>SymbolTable</code></a></li></ul>
 
-<h2>Depended on by</h2>
-<ul class="dep-list">
-<li><a href="cross-package-checks.html"><code>CrossPackageChecks</code></a></li>
-</ul>
-
 <h2>Summary</h2>
 <p>For each moddef in the project, the build assembles its potentiality graph: the module's own driver-derived combinational edges (<a href="dependency-graph.html"><code>DependencyGraph</code></a>, including socket-link edges from <code>:=:</code>), its local declared edges (<code>dependson</code> lists, socket obligations, <code>where</code> clauses — from <a href="dependson-analysis.html"><code>DependsonAnalysis</code></a>), and the declared edges of each immediate submodule instance, prefixed with the instance name. The parent never looks inside a child: the child's declarations are its boundary contract. Sequential (<code>reg</code>) edges are never traversed — a clock edge breaks potentiality. A cycle is an error regardless of whether the actual comb path exists today, because <code>dependson</code> declares <em>potential</em>, and a designer must be free to make any declared dependency actual without breaking clients. Each loop is reported once, at the module whose local edge closes the cycle. Consumed by <a href="cross-package-checks.html"><code>CrossPackageChecks</code></a>.</p>
 

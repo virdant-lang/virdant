@@ -19,11 +19,6 @@
 <ul class="dep-list">
 <li><a href="driver-analysis.html"><code>DriverAnalysis</code></a></li><li><a href="element-analysis.html"><code>ElementAnalysis</code></a></li><li><a href="parsing.html"><code>Parsing</code></a></li><li><a href="symbol-location.html"><code>SymbolLocation</code></a></li><li><a href="symbol-table.html"><code>SymbolTable</code></a></li></ul>
 
-<h2>Depended on by</h2>
-<ul class="dep-list">
-<li><a href="check-package.html"><code>CheckPackage</code></a></li>
-</ul>
-
 <h2>Summary</h2>
 <p>For every <code>initial</code> statement recorded in the module's <a href="driver-analysis.html"><code>DriverAnalysis</code></a>, this query checks the target and the value. A memory target is unsupported (contents come from <code>@image</code>-style attributes) and emits <code>MemoryInitialUnsupported</code>; a non-register target emits <code>InitialForNonReg</code>; a register with more than one <code>initial</code> emits <code>InitialMultiple</code> on every statement after the first. The value must infer <code>Domain::Constant</code> in the clock-domain lattice — the authority on constant-ness here is a fresh <code>Clocking</code> (not the memoized <a href="clock-check.html"><code>ClockCheck</code></a> result) in which the module's provably-constant components are substituted as <code>Constant</code>; a value that does not infer <code>Constant</code> emits <code>InitialNotConstant</code>. Placement errors (<code>InitialInsideIfMatch</code>) and target-resolution errors (<code>UnresolvedComponent</code>) are reported during driver analysis instead, not here. Called per module from <a href="check-package.html"><code>CheckPackage</code></a>.</p>
 

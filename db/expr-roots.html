@@ -23,9 +23,6 @@
 <ul class="dep-list">
 <li><a href="parsing.html"><code>Parsing</code></a></li><li><a href="symbol-table.html"><code>SymbolTable</code></a></li></ul>
 
-<h2>Depended on by</h2>
-<ul class="dep-list">
-<li><a href="exprroot-for.html"><code>ExprRootFor</code></a></li><li><a href="type-check.html"><code>TypeCheck</code></a></li><li><a href="typeof.html"><code>Typeof</code></a></li></ul>
 <h2>Summary</h2>
 <p>Type checking is organized per expression root rather than per item: this query finds those roots purely from syntax, so every <a href="typing.html"><code>Typing</code></a> instance is keyed by a single root expression and independent roots are typed separately. The roots are identified by <code>PackageAnalysis::add_item_expr_roots</code>, the same syntactic walk that powers the <a href="package-analysis.html"><code>PackageAnalysis</code></a>, keeping the definition of "expression root" consistent across analyses. <a href="exprroot-for.html"><code>ExprRootFor</code></a> answers the inverse question: which root contains a given location.</p>
 

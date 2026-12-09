@@ -19,11 +19,6 @@
 <ul class="dep-list">
 <li><a href="parsing.html"><code>Parsing</code></a></li><li><a href="symbol-table.html"><code>SymbolTable</code></a></li></ul>
 
-<h2>Depended on by</h2>
-<ul class="dep-list">
-<li><a href="typing-context.html"><code>TypingContext</code></a></li>
-</ul>
-
 <h2>Summary</h2>
 <p>This query is the global catalogue of type definitions. For each typedef item in the <a href="symbol-table.html"><code>SymbolTable</code></a> it records the kind (<code>UnionDef</code>, <code>StructDef</code>, <code>EnumDef</code>, or <code>BuiltinDef</code>), the declared generic parameters, and — for enums only — the enum width and the evaluated enumerant values. Member types are <em>not</em> resolved here; a <a href="typedef.html"><code>TypeDef</code></a> stores names and parameter declarations, while concrete types live in the <a href="type-index.html"><code>TypeIndex</code></a>. Per-symbol lookup of the same information is available as <a href="typedef.html"><code>TypeDef</code></a>.</p>
 

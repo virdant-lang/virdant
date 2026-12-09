@@ -28,10 +28,6 @@
 <ul class="dep-list">
 <li><a href="dependency-graph.html"><code>DependencyGraph</code></a></li><li><a href="element-analysis.html"><code>ElementAnalysis</code></a></li><li><a href="location-region.html"><code>LocationRegion</code></a></li><li><a href="packages.html"><code>Packages</code></a></li><li><a href="parsing.html"><code>Parsing</code></a></li><li><a href="symbol-table.html"><code>SymbolTable</code></a></li></ul>
 
-<h2>Depended on by</h2>
-<ul class="dep-list">
-<li><a href="check-package.html"><code>CheckPackage</code></a></li><li><a href="combinational-cycle-check.html"><code>CombinationalCycleCheck</code></a></li></ul>
-
 <h2>Summary</h2>
 <p><code>dependson</code> does not <em>create</em> a combinational dependency; it declares <em>potential</em>. The declared set of an <code>outgoing</code>/<code>outgoing wire</code> port (or a driven socket channel) must be exhaustive: every <code>incoming</code> port the port can combinationally reach — through local drivers, local declared edges, socket obligations, and children's declared edges — must be declared, and anything left undeclared is an error. Over-declaration is a warning ("unused"), suppressed for <code>ext mod</code> (whose internals are invisible, so declarations cannot be justified locally) and for socketdef-derived obligations. Only <code>outgoing</code> and <code>outgoing wire</code> components may carry a <code>dependson</code> list, and entries must be the module's own <code>incoming</code> ports. The <a href="combinational-cycle-check.html"><code>CombinationalCycleCheck</code></a> runs over the potentiality graph this analysis produces (actual + declared + imported edges).</p>
 

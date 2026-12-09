@@ -19,10 +19,6 @@
 <ul class="dep-list">
 <li><a href="parsing.html"><code>Parsing</code></a></li><li><a href="symbol-table.html"><code>SymbolTable</code></a></li></ul>
 
-<h2>Depended on by</h2>
-<ul class="dep-list">
-<li><a href="check-package.html"><code>CheckPackage</code></a></li><li><a href="expected-type.html"><code>ExpectedType</code></a></li><li><a href="typing.html"><code>Typing</code></a></li></ul>
-
 <h2>Summary</h2>
 <p>This is the per-symbol variant of <a href="typedefs.html"><code>TypeDefs</code></a>: instead of walking every typedef item in the project, it builds the <a href="typedef.html"><code>TypeDef</code></a> for the single item identified by <code>symbol_id</code>, on demand. It computes exactly the same fields — kind, declared generic parameters, and, for enum definitions, the width and the evaluated enumerant values (word literals, or one-hot encoding when no value is given). A def's member types are stored <em>as written</em>, containing <code>Type::Param</code> references to the declared parameters; substitution to a concrete type happens at use sites via <code>types::substitute::substitute</code>.</p>
 

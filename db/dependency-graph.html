@@ -31,10 +31,6 @@
 <ul class="dep-list">
 <li><a href="element-analysis.html"><code>ElementAnalysis</code></a></li><li><a href="parsing.html"><code>Parsing</code></a></li><li><a href="symbol-table.html"><code>SymbolTable</code></a></li></ul>
 
-<h2>Depended on by</h2>
-<ul class="dep-list">
-<li><a href="check-package.html"><code>CheckPackage</code></a></li><li><a href="combinational-cycle-check.html"><code>CombinationalCycleCheck</code></a></li><li><a href="dependson-analysis.html"><code>DependsonAnalysis</code></a></li><li><a href="elaboration.html"><code>Elaboration</code></a></li></ul>
-
 <h2>Summary</h2>
 <p>Walks the module's driver statements (plain drivers, indexed memory writes, <code>:=:</code> socket links, it-blocks of submodule/socket instances, memory bodies and <code>on</code> regions) and adds an edge from each driven component to every component referenced by its RHS, by its enclosing <code>when</code> guards and <code>match</code> subjects, and — for indexed writes — by its index expression. Continuous drivers (<code>:=</code>) yield combinational edges; latched drivers (<code>&lt;=</code>) and memory writes yield sequential edges. <code>let</code> bindings are beta-reduced: a reference to a bound name contributes edges to the binding's RHS references. Socket links transfer the dependency along each channel from the driving side to the receiving side. Synthesized outgoing ports driven by a platform's <code>default &lt;EXPR&gt;</code> also contribute combinational edges to the components the default expression references. Self-loops are allowed: the <a href="combinational-cycle-check.html"><code>CombinationalCycleCheck</code></a> uses them to report one-component loops. Consumers include the combinational cycle check, <a href="dependson-analysis.html"><code>DependsonAnalysis</code></a>, and alias resolution in <a href="elaboration.html"><code>Elaboration</code></a>.</p>
 

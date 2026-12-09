@@ -19,11 +19,6 @@
 <ul class="dep-list">
 <li><a href="element-analysis.html"><code>ElementAnalysis</code></a></li><li><a href="expr-roots.html"><code>ExprRoots</code></a></li><li><a href="location-region.html"><code>LocationRegion</code></a></li><li><a href="packages.html"><code>Packages</code></a></li><li><a href="parsing.html"><code>Parsing</code></a></li><li><a href="symbol-table.html"><code>SymbolTable</code></a></li><li><a href="type-index.html"><code>TypeIndex</code></a></li><li><a href="typing.html"><code>Typing</code></a></li></ul>
 
-<h2>Depended on by</h2>
-<ul class="dep-list">
-<li><a href="check-package.html"><code>CheckPackage</code></a></li>
-</ul>
-
 <h2>Summary</h2>
 <p>The per-expression typing work lives in <a href="typing.html"><code>Typing</code></a> (one memoized entry per expression root); this query is the item-level wrapper. It fetches the item's <a href="expr-roots.html"><code>ExprRoots</code></a>, forwards each <code>Typing</code>'s diagnostics, and accumulates the reference-use locations each typing recorded. It then applies the usage rules over the item's components (via <a href="element-analysis.html"><code>ElementAnalysis</code></a>): a source component that is never read emits <code>UnusedSource</code> (unless marked <code>unused</code> or synthetic), reading a sink emits <code>ReadFromSink</code>, a false <code>unused</code> mark emits <code>UnusedButUsed</code>, and <code>unused</code> on a sink or an <code>outgoing wire</code> emits <code>UnusedOnSink</code>/<code>UnusedOnOutgoingWire</code>. It also flags <code>ItNotInItBlock</code>/<code>NotIt</code>, redundant <code>unused</code> marks (<code>RedundantUnused</code>), and irrelevant driver blocks (<code>IrrelevantDriverBlock</code>). Called per item from <a href="check-package.html"><code>CheckPackage</code></a>.</p>
 

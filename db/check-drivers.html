@@ -19,11 +19,6 @@
 <ul class="dep-list">
 <li><a href="driver-analysis.html"><code>DriverAnalysis</code></a></li><li><a href="element-analysis.html"><code>ElementAnalysis</code></a></li><li><a href="location-region.html"><code>LocationRegion</code></a></li><li><a href="parsing.html"><code>Parsing</code></a></li><li><a href="symbol-location.html"><code>SymbolLocation</code></a></li><li><a href="symbol-table.html"><code>SymbolTable</code></a></li></ul>
 
-<h2>Depended on by</h2>
-<ul class="dep-list">
-<li><a href="check-package.html"><code>CheckPackage</code></a></li>
-</ul>
-
 <h2>Summary</h2>
 <p>This query turns the module's <a href="driver-analysis.html"><code>DriverAnalysis</code></a> and <a href="element-analysis.html"><code>ElementAnalysis</code></a> into driver-rule diagnostics. It first forwards any diagnostics the driver analysis itself produced, then checks that each driver's type (continuous <code>:=</code> vs. latched <code>&lt;=</code>) matches its component kind, that drivers never target components which cannot sink, and that every sink-capable component is driven exactly once — not zero times (<code>NoDrivers</code>/<code>NoRegDrivers</code>) and not multiple times (<code>MultipleDrivers</code>). It also performs the syntactic conflicting-write check for memories: two sibling <code>when</code> clauses of one write site whose guards are unrelated by <code>else</code> may both fire in one cycle, which a single-port memory cannot honor (<code>OverlappingMemoryWrites</code>). The query is invoked per module from <a href="check-package.html"><code>CheckPackage</code></a>.</p>
 

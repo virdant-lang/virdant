@@ -19,10 +19,6 @@
 <ul class="dep-list">
 <li><a href="combinational-cycle-check.html"><code>CombinationalCycleCheck</code></a></li><li><a href="driver-analysis.html"><code>DriverAnalysis</code></a></li><li><a href="location-region.html"><code>LocationRegion</code></a></li><li><a href="packages.html"><code>Packages</code></a></li><li><a href="parsing.html"><code>Parsing</code></a></li><li><a href="platform-for.html"><code>PlatformFor</code></a></li><li><a href="symbol-table.html"><code>SymbolTable</code></a></li><li><a href="type-index.html"><code>TypeIndex</code></a></li></ul>
 
-<h2>Depended on by</h2>
-<ul class="dep-list">
-<li><a href="check.html"><code>Check</code></a></li><li><a href="diagnostics-for.html"><code>DiagnosticsFor</code></a></li></ul>
-
 <h2>Summary</h2>
 <p>Everything in this query needs a view wider than one package. A reference connects two packages, so pub-visibility problems are reported at both ends (the use site and the definition site); module-instantiation cycles and <code>@noinitial</code> platform enforcement walk the whole module hierarchy across packages; and the <code>ReferencedWhileNotPub</code> de-duplication must see the whole set to collapse duplicates. The query forwards the <a href="symbol-table.html"><code>SymbolTable</code></a> and <a href="type-index.html"><code>TypeIndex</code></a> diagnostics collected during their builds, runs the four pub-visibility checks (<code>check_pub_visibility</code>, <code>check_pub_surface</code>, <code>check_for_mods_pub</code>, <code>check_unused_non_pub</code>), detects instantiation cycles (<code>ModuleCycle</code>), enforces that every module reachable from a top bound to a <code>@noinitial</code> platform contains no <code>initial</code> statements, and finally appends the <a href="combinational-cycle-check.html"><code>CombinationalCycleCheck</code></a> diagnostics. Consumed by <a href="check.html"><code>Check</code></a> (directly) and <a href="diagnostics-for.html"><code>DiagnosticsFor</code></a> (via getter).</p>
 

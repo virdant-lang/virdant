@@ -20,10 +20,6 @@
 <li><a href="type-index.html"><code>TypeIndex</code></a></li>
 </ul>
 
-<h2>Depended on by</h2>
-<ul class="dep-list">
-<li><a href="check-package.html"><code>CheckPackage</code></a></li><li><a href="elaboration.html"><code>Elaboration</code></a></li><li><a href="element-analysis.html"><code>ElementAnalysis</code></a></li><li><a href="expected-type.html"><code>ExpectedType</code></a></li><li><a href="struct-fields.html"><code>StructFields</code></a></li></ul>
-
 <h2>Summary</h2>
 <p>This is the read side of the <a href="type-index.html"><code>TypeIndex</code></a>: it answers "what type is written at this location" for any type-position node — a component's declared type, a struct field type, a type argument, an <code>as</code>-ascription, and so on. It performs no resolution or inference of its own; everything was computed once when the index was built. Queries that need the type of an <em>expression</em> rather than a type annotation use <a href="typeof.html"><code>Typeof</code></a> instead.</p>
 

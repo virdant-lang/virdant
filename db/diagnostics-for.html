@@ -19,9 +19,6 @@
 <ul class="dep-list">
 <li><a href="check-package.html"><code>CheckPackage</code></a></li><li><a href="cross-package-checks.html"><code>CrossPackageChecks</code></a></li><li><a href="packages.html"><code>Packages</code></a></li></ul>
 
-<h2>Depended on by</h2>
-<p>No queries depend on this one.</p>
-
 <h2>Summary</h2>
 <p>This is the convenience the LSP wants: per-file diagnostics without running <a href="check.html"><code>Check</code></a> over the whole project. It takes the package's <a href="check-package.html"><code>CheckPackage</code></a> result and keeps only the diagnostics whose region is anchored in the package, then does the same for <a href="cross-package-checks.html"><code>CrossPackageChecks</code></a> (a pub-visibility warning can anchor at a definition in this package for a reference made from another, and the global symbol-table/type-index diagnostics anchor wherever they arise), and finally applies the same <code>finalize_diagnostics</code> post-processing <a href="check.html"><code>Check</code></a> uses: collapse duplicate <code>ReferencedWhileNotPub</code> warnings, sort by region.</p>
 

@@ -23,11 +23,6 @@
 <h2>Can depend on</h2>
 <p>An input query — has no dependencies.</p>
 
-<h2>Depended on by</h2>
-<ul class="dep-list">
-<li><a href="parsing.html"><code>Parsing</code></a></li>
-</ul>
-
 <h2>Summary</h2>
 <p><code>Source</code> is the second root of the query database (the other is <a href="packages.html"><code>Packages</code></a>). Tools call <code>Db::set_source(package, source)</code> once per package, which stores the file contents in the cache and bumps the database revision. It is consumed almost exclusively by <a href="parsing.html"><code>Parsing</code></a>, which tokenizes and parses the text; everything downstream of parsing sees source positions only through regions carried by the parse. Because each package has a separate key, editing one package's file invalidates only that package's slice of the cache graph.</p>
 

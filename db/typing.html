@@ -29,10 +29,6 @@
 <ul class="dep-list">
 <li><a href="ctor-signature.html"><code>CtorSignature</code></a></li><li><a href="element-analysis.html"><code>ElementAnalysis</code></a></li><li><a href="expected-type.html"><code>ExpectedType</code></a></li><li><a href="packages.html"><code>Packages</code></a></li><li><a href="parsing.html"><code>Parsing</code></a></li><li><a href="struct-fields.html"><code>StructFields</code></a></li><li><a href="symbol-table.html"><code>SymbolTable</code></a></li><li><a href="type-index.html"><code>TypeIndex</code></a></li><li><a href="typedef.html"><code>TypeDef</code></a></li><li><a href="typeof.html"><code>Typeof</code></a></li><li><a href="typing-context.html"><code>TypingContext</code></a></li></ul>
 
-<h2>Depended on by</h2>
-<ul class="dep-list">
-<li><a href="type-check.html"><code>TypeCheck</code></a></li><li><a href="typeof.html"><code>Typeof</code></a></li></ul>
-
 <h2>Summary</h2>
 <p>This is the heart of Virdant's type system: for one expression root it resolves every name against the item's <a href="typing-context.html"><code>TypingContext</code></a>, and either checks the expression against the type demanded by <a href="expected-type.html"><code>ExpectedType</code></a> (bidirectional checking) or infers it from the bottom up when no expected type exists. The check and infer rules use the <a href="typedef.html"><code>TypeDef</code></a> catalogue, <a href="struct-fields.html"><code>StructFields</code></a>, and <a href="ctor-signature.html"><code>CtorSignature</code></a> to look through structs, unions, and enums, and call back into <a href="typeof.html"><code>Typeof</code></a> for subexpressions whose type was settled elsewhere. Statement-<code>match</code> arm patterns extend the context with their bound variables, typed from the match subject via <a href="typeof.html"><code>Typeof</code></a>. When the expected type is missing because the driver target was already diagnosed as unresolvable, validation is skipped so cascading "Missing annotation" noise is suppressed; otherwise a validation sweep guarantees that a clean check annotates every expression.</p>
 

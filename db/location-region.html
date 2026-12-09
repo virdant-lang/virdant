@@ -25,9 +25,6 @@
 <li><a href="parsing.html"><code>Parsing</code></a></li>
 </ul>
 
-<h2>Depended on by</h2>
-<ul class="dep-list">
-<li><a href="check-drivers.html"><code>CheckDrivers</code></a></li><li><a href="check-package.html"><code>CheckPackage</code></a></li><li><a href="clock-check.html"><code>ClockCheck</code></a></li><li><a href="combinational-cycle-check.html"><code>CombinationalCycleCheck</code></a></li><li><a href="cross-package-checks.html"><code>CrossPackageChecks</code></a></li><li><a href="dependson-analysis.html"><code>DependsonAnalysis</code></a></li><li><a href="element-analysis.html"><code>ElementAnalysis</code></a></li><li><a href="exprroot-for.html"><code>ExprRootFor</code></a></li><li><a href="match-coverage.html"><code>MatchCoverage</code></a></li><li><a href="missing-match-cases.html"><code>MissingMatchCases</code></a></li><li><a href="platform-for.html"><code>PlatformFor</code></a></li><li><a href="type-check.html"><code>TypeCheck</code></a></li><li><a href="type-index.html"><code>TypeIndex</code></a></li><li><a href="typeof.html"><code>Typeof</code></a></li></ul>
 <h2>Summary</h2>
 <p>Queries that build diagnostics usually carry only a <code>Location</code> (cheap to store and hash); when a diagnostic is finally rendered, this query converts the location into the human-facing <code>Region</code>. The build function fetches the containing package's <a href="parsing.html"><code>Parsing</code></a>, looks up the AST node for the location's <code>AstNodeId</code>, and returns its span. It is memoized per location, so repeated rendering of the same position is a cache hit.</p>
 

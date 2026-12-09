@@ -20,10 +20,6 @@
 <li><a href="symbol-table.html"><code>SymbolTable</code></a></li>
 </ul>
 
-<h2>Depended on by</h2>
-<ul class="dep-list">
-<li><a href="check-drivers.html"><code>CheckDrivers</code></a></li><li><a href="check-initial.html"><code>CheckInitial</code></a></li><li><a href="clock-check.html"><code>ClockCheck</code></a></li><li><a href="combinational-cycle-check.html"><code>CombinationalCycleCheck</code></a></li><li><a href="match-coverage.html"><code>MatchCoverage</code></a></li><li><a href="missing-match-cases.html"><code>MissingMatchCases</code></a></li></ul>
-
 <h2>Summary</h2>
 <p>A trivial lookup on top of the <a href="symbol-table.html"><code>SymbolTable</code></a>: fetch the table, index it by <code>symbol_id</code>, and return the symbol's declaration <code>Location</code>. It exists as a memoized query so that callers which only need a symbol's position get dependency tracking through the query system (a cache miss is recorded against <code>SymbolTable</code>) instead of reaching into the table by hand. Build functions throughout the analysis layer use it to go from a <code>SymbolId</code> — e.g. a moddef or a typedef — back to the AST node that declared it.</p>
 

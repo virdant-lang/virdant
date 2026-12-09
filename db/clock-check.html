@@ -28,11 +28,6 @@
 <ul class="dep-list">
 <li><a href="element-analysis.html"><code>ElementAnalysis</code></a></li><li><a href="location-region.html"><code>LocationRegion</code></a></li><li><a href="packages.html"><code>Packages</code></a></li><li><a href="parsing.html"><code>Parsing</code></a></li><li><a href="symbol-location.html"><code>SymbolLocation</code></a></li><li><a href="symbol-table.html"><code>SymbolTable</code></a></li></ul>
 
-<h2>Depended on by</h2>
-<ul class="dep-list">
-<li><a href="check-package.html"><code>CheckPackage</code></a></li>
-</ul>
-
 <h2>Summary</h2>
 <p>The build function itself is a thin wrapper: it constructs a fresh <code>Clocking</code> from the module's symbol and <a href="element-analysis.html"><code>ElementAnalysis</code></a>, then runs the engine's <code>check</code> pass, which assigns clock domains to components and subexpressions and checks the clock rules (see the <code>clocks</code> module — <code>check</code> and <code>infer</code> submodules — for the rules themselves). Guard domains are memoized per (guard, driven component) so one bad guard is reported once, not once per driver beneath it. Checking is skipped entirely for modules marked <code>@unsafe_clocks</code> and via single-domain fast paths. The result is consumed by later clock-related checks and by consumers needing a subexpression's domain (<code>domain_of</code>).</p>
 

@@ -27,9 +27,6 @@
 <ul class="dep-list">
 <li><a href="packages.html"><code>Packages</code></a></li><li><a href="parsing.html"><code>Parsing</code></a></li></ul>
 
-<h2>Depended on by</h2>
-<ul class="dep-list">
-<li><a href="check-package.html"><code>CheckPackage</code></a></li><li><a href="element-analysis.html"><code>ElementAnalysis</code></a></li><li><a href="symbol-table.html"><code>SymbolTable</code></a></li></ul>
 <h2>Summary</h2>
 <p>The build function fetches the package's <a href="parsing.html"><code>Parsing</code></a> and <a href="packages.html"><code>Packages</code></a>, then walks the top-level statements. Imports are validated in file order: names are resolved against the <code>PackageTable</code> (unresolved imports become diagnostics), duplicates are flagged, and once any non-import statement has been seen, later imports are reported as misplaced — though they still take effect. The builtin package is seeded into <code>imports</code> unconditionally, which is why builtin declarations resolve everywhere. The <code>items</code> map is the list of top-level item names that <a href="symbol-table.html"><code>SymbolTable</code></a> iterates to register declarations, and the imports set drives import-aware resolution in the elaboration and element-analysis layers.</p>
 

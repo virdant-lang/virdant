@@ -25,10 +25,6 @@
 <ul class="dep-list">
 <li><a href="element-analysis.html"><code>ElementAnalysis</code></a></li><li><a href="symbol-table.html"><code>SymbolTable</code></a></li></ul>
 
-<h2>Depended on by</h2>
-<ul class="dep-list">
-<li><a href="check-package.html"><code>CheckPackage</code></a></li><li><a href="required-ports.html"><code>RequiredPorts</code></a></li></ul>
-
 <h2>Summary</h2>
 <p>Walks the children of the root element of the item's <a href="element-analysis.html"><code>ElementAnalysis</code></a>. Submodules are skipped. For socket instances, each channel with a source or sink flow becomes an <code>Input</code> or <code>Output</code> port respectively (module-centric flow: <code>Source</code> means the value enters this module's scope). For declared components, the component kind decides the direction: <code>incoming</code> → <code>Input</code>; <code>outgoing</code>, <code>outgoing wire</code>, and <code>outgoing reg</code> → <code>Output</code>; <code>bus</code> → <code>Bidir</code>; other internal kinds are skipped. Used for platform port matching (<a href="required-ports.html"><code>RequiredPorts</code></a>, the exact port match) and for external tooling (<code>vir build</code> reads platforms through the same getter).</p>
 
