@@ -25,6 +25,7 @@
 # Rust
 * Do not name modules `mod.rs`
 * Do not write `#[test]`-style tests unless instructed to
+* Do not add comments to Rust source code.
 
 # Versions
 The `VERSION` file in the base directory is the canonical version of Virdant
