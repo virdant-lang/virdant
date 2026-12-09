@@ -1,0 +1,65 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>ClockCheck — Virdant Db wiki</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<h1>ClockCheck <span class="qkind">derived</span></h1>
+<p class="summary">Runs the clock-domain engine for a single module, producing the <code>Clocking</code> that assigns a clock <code>Domain</code> to every component and every checked subexpression and collects the clock-rule diagnostics.</p>
+
+<h2>Query key</h2>
+<p><code>symbol_id: SymbolId</code> — the symbol of the module (moddef) to clock-check.</p>
+
+<h2>Result type</h2>
+<p><code>Arc&lt;crate::clocks::Clocking&gt;</code> (<code>virdant/src/clocks.rs</code>). <code>Clocking</code> is not a passive data record but the clock-checking engine itself: the result retains the engine state after <code>check</code> has run, and its accessors expose the checked outcomes. The externally meaningful parts:</p>
+<table>
+<tr><th>Field</th><th>Type</th><th>Description</th></tr>
+<tr><td><code>domains</code></td><td><code>IndexMap&lt;AstNodeId, Option&lt;Domain&gt;&gt;</code></td><td>Memoized domain per AST node; <code>None</code> for "unknown / not checked" (unresolvable references, conflicting operands, errors reported elsewhere). Domains are context-free (they flow bottom-up only), so a shared subtree is inferred — and diagnosed — exactly once.</td></tr>
+<tr><td><code>submodule_domains</code></td><td><code>IndexMap&lt;ElementId, Domain&gt;</code></td><td>The parent-view domains of the module's submodule-owned components, assigned by the submodule clock binding. Components absent from this map are not checked.</td></tr>
+<tr><td><code>constant_components</code></td><td><code>IndexSet&lt;ElementId&gt;</code></td><td>Components whose values are provably constant; a reference to one infers <code>Domain::Constant</code>.</td></tr>
+<tr><td><code>diagnostics</code></td><td><code>Vec&lt;Diagnostic&gt;</code></td><td>Clock-rule violations collected while checking.</td></tr>
+<tr><td><code>skipped</code></td><td><code>bool</code></td><td>Whether checking was skipped (<code>@unsafe_clocks</code>, or one of the single-domain fast paths).</td></tr>
+</table>
+<p>Internal memoization fields (<code>item</code>, <code>element_analysis</code>, <code>in_progress</code>, <code>next_var</code>, <code>guard_checks</code>) are not part of the published result.</p>
+
+<h2>Can depend on</h2>
+<ul class="dep-list">
+<li><a href="element-analysis.html"><code>ElementAnalysis</code></a></li><li><a href="location-region.html"><code>LocationRegion</code></a></li><li><a href="packages.html"><code>Packages</code></a></li><li><a href="parsing.html"><code>Parsing</code></a></li><li><a href="symbol-location.html"><code>SymbolLocation</code></a></li><li><a href="symbol-table.html"><code>SymbolTable</code></a></li></ul>
+
+<h2>Depended on by</h2>
+<ul class="dep-list">
+<li><a href="check-package.html"><code>CheckPackage</code></a></li>
+</ul>
+
+<h2>Summary</h2>
+<p>The build function itself is a thin wrapper: it constructs a fresh <code>Clocking</code> from the module's symbol and <a href="element-analysis.html"><code>ElementAnalysis</code></a>, then runs the engine's <code>check</code> pass, which assigns clock domains to components and subexpressions and checks the clock rules (see the <code>clocks</code> module — <code>check</code> and <code>infer</code> submodules — for the rules themselves). Guard domains are memoized per (guard, driven component) so one bad guard is reported once, not once per driver beneath it. Checking is skipped entirely for modules marked <code>@unsafe_clocks</code> and via single-domain fast paths. The result is consumed by later clock-related checks and by consumers needing a subexpression's domain (<code>domain_of</code>).</p>
+
+<h2>Pseudocode</h2>
+<pre><code>clockcheck(db, symbol_id):
+    symboltable = get_symboltable() -&gt; Arc&lt;SymbolTable&gt;
+    element_analysis = get_element_analysis(symbol_id) -&gt; Arc&lt;ElementAnalysis&gt;
+    clocking = Clocking::new(symboltable.symbol(symbol_id), element_analysis)
+    clocking.check(db):
+        parsing = get_parsing(item.package()) -&gt; Arc&lt;Parsing&gt;
+        location = get_symbol_location(item.id()) -&gt; Location
+        walk the module's statements, assigning a Domain to every
+            component and subexpression (bottom-up inference)
+        check the clock rules; report diagnostics
+        for each submodule instance:
+            child_analysis = get_element_analysis(child.id()) -&gt; Arc&lt;ElementAnalysis&gt;
+            bind the child's clock from the parent's view
+        get_packages() -&gt; Arc&lt;PackageTable&gt;   # resolving cross-package names
+        region = get_location_region(loc) -&gt; Region   # for diagnostic regions
+    return Arc&lt;Clocking&gt;</code></pre>
+
+<dl class="meta">
+<dt>Getter</dt><dd><code>get_clockcheck</code></dd>
+<dt>Build function</dt><dd><code>virdant/src/queries/clockcheck.rs</code></dd>
+<dt>Kind</dt><dd>derived</dd>
+</dl>
+
+<footer>Part of the <a href="index.html">Virdant Db query wiki</a>.</footer>
+</body>
+</html>

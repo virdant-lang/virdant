@@ -1,0 +1,72 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>MatchCoverage — Virdant Db wiki</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<h1>MatchCoverage <span class="qkind">derived</span></h1>
+<p class="summary">Checks every <code>match</code> node in one item for exhaustiveness and arm reachability, reporting non-exhaustive, redundant, or misplaced arms as diagnostics.</p>
+
+<h2>Query key</h2>
+<p><code>symbol_id: SymbolId</code> — the item (module, typedef, etc.) whose <code>match</code> nodes are checked.</p>
+
+<h2>Result type</h2>
+<p><code>Arc&lt;Vec&lt;Diagnostic&gt;&gt;</code> — one or more diagnostics per problematic <code>match</code> node, anchored at the match or arm region.</p>
+
+<h2>Can depend on</h2>
+<ul class="dep-list">
+<li><a href="ctor-signature.html"><code>CtorSignature</code></a></li><li><a href="element-analysis.html"><code>ElementAnalysis</code></a></li><li><a href="location-region.html"><code>LocationRegion</code></a></li><li><a href="packages.html"><code>Packages</code></a></li><li><a href="parsing.html"><code>Parsing</code></a></li><li><a href="symbol-location.html"><code>SymbolLocation</code></a></li><li><a href="symbol-table.html"><code>SymbolTable</code></a></li><li><a href="type-index.html"><code>TypeIndex</code></a></li><li><a href="typeof.html"><code>Typeof</code></a></li></ul>
+
+<h2>Depended on by</h2>
+<ul class="dep-list">
+<li><a href="check-package.html"><code>CheckPackage</code></a></li>
+</ul>
+
+<h2>Summary</h2>
+<p>The build collects every <code>match</code> node in the item's AST (threading the <code>it</code>-context of enclosing it-blocks through submodule, component, and socket bodies), determines each subject's type with <a href="typeof.html"><code>Typeof</code></a>, and hands the node to the shared coverage checker (<code>types::match_coverage::check_match_coverage</code>). The checker reports a non-exhaustive match (<code>MatchNotExhaustive</code>, with the missing cases spelled out), overlapping/unreachable arms (<code>MatchOverlappingArm</code>), multiple <code>else</code> clauses (<code>MatchMultipleElse</code>), an <code>else</code> that is not the last arm (<code>MatchElseNotLast</code>), and a redundant <code>else</code> after an exhaustive match (<code>MatchRedundantElse</code>). The same checker (and renderer) also backs the structured <a href="missing-match-cases.html"><code>MissingMatchCases</code></a> query consumed by the <code>vir ls</code> "Add missing match cases" quickfix, so the quickfix suggestions always agree with the diagnostics. Called per item from <a href="check-package.html"><code>CheckPackage</code></a>.</p>
+
+<h2>Pseudocode</h2>
+<pre><code>build_match_coverage(db, symbol_id) -&gt; Arc&lt;Vec&lt;Diagnostic&gt;&gt;:
+    symboltable = get_symboltable() -&gt; Arc&lt;SymbolTable&gt;
+    symbol = symboltable.symbol(symbol_id)
+    parsing = get_parsing(symbol.package) -&gt; Arc&lt;Parsing&gt;
+    location = get_symbol_location(symbol_id) -&gt; Location
+    item_node = parsing.ast_node(location.ast_node_id)
+    if item_node.contains_errors():
+        return []
+
+    for (match_node, it_context) in collect_match_nodes(item_node):
+        subject = match_node.match_subject()
+        subject_typ = get_typeof(subject.location) -&gt; Result&lt;Type, Vec&lt;Diagnostic&gt;&gt;   # Typeof
+        # a subject that fails to typecheck is skipped (no cascade)
+        outcome = check_match_coverage(db, match_node, it_context, subject_typ):
+            item_for(...) -&gt; ...                                    # enclosing item (helper in types/typing.rs)
+                get_symboltable() -&gt; Arc&lt;SymbolTable&gt;
+                get_parsing(...) -&gt; Arc&lt;Parsing&gt;
+                get_location_region(...) -&gt; Region
+            get_element_analysis(item.id) -&gt; Arc&lt;ElementAnalysis&gt;   # resolving `it`
+            get_ctor_signature(ctor) -&gt; Arc&lt;Signature&gt;              # ctor payloads, arm overlap
+            get_type_index().type_at(...)                           # ascribed patterns
+            get_parsing(...) -&gt; Arc&lt;Parsing&gt;
+            render_missing_case(...):                               # diagnostic text
+                render_type_in_package(...):                        # helper in types/render.rs
+                    get_symboltable() -&gt; Arc&lt;SymbolTable&gt;
+                    get_packages() -&gt; Arc&lt;PackageTable&gt;
+        diagnostics.extend(outcome.diagnostics)
+
+    return Arc::new(diagnostics)</code></pre>
+
+<h2>Details</h2>
+<p>Emitted diagnostics: <code>MatchNotExhaustive</code>, <code>MatchOverlappingArm</code>, <code>MatchMultipleElse</code>, <code>MatchElseNotLast</code>, <code>MatchRedundantElse</code>. The <code>it</code>-context matters for pattern checking: a match inside the it-block of <code>inst foo</code> sees <code>it</code> as <code>foo</code>'s socket instance, so dotted paths in patterns are resolved against it. If the item's AST contains syntax errors, the query returns nothing rather than cascading.</p>
+
+<dl class="meta">
+<dt>Getter</dt><dd><code>get_match_coverage</code></dd>
+<dt>Build function</dt><dd><code>virdant/src/queries/match_coverage.rs</code></dd>
+<dt>Kind</dt><dd>derived</dd>
+</dl>
+
+<footer>Part of the <a href="index.html">Virdant Db query wiki</a>.</footer>
+</body>
+</html>

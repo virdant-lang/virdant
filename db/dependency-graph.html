@@ -1,0 +1,76 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>DependencyGraph — Virdant Db wiki</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<h1>DependencyGraph <span class="qkind">derived</span></h1>
+<p class="summary">Builds a directed graph over a module's components whose edges record, for every component, which other components it depends on and whether each dependency is combinational or sequential.</p>
+
+<h2>Query key</h2>
+<p><code>symbol_id: SymbolId</code> — the symbol of the module (moddef) whose dependency graph is built.</p>
+
+<h2>Result type</h2>
+<p><code>Arc&lt;DependencyGraph&gt;</code> (<code>virdant/src/analysis/dependency.rs</code>).</p>
+<table>
+<tr><th>Field</th><th>Type</th><th>Description</th></tr>
+<tr><td><code>nodes</code></td><td><code>IndexSet&lt;ElementId&gt;</code></td><td>All components in the module.</td></tr>
+<tr><td><code>edges</code></td><td><code>IndexMap&lt;ElementId, Vec&lt;DependencyEdge&gt;&gt;</code></td><td>For each component, the components it depends on.</td></tr>
+</table>
+<p>Each <code>DependencyEdge</code> carries:</p>
+<table>
+<tr><th>Field</th><th>Type</th><th>Description</th></tr>
+<tr><td><code>dependee</code></td><td><code>ElementId</code></td><td>The component being depended on.</td></tr>
+<tr><td><code>kind</code></td><td><code>EdgeKind</code></td><td><code>Combinational</code> (source changes in the same cycle as the dependee) or <code>Sequential</code> (source reflects the dependee's value at the next clock tick).</td></tr>
+<tr><td><code>site</code></td><td><code>Option&lt;Location&gt;</code></td><td>Where the dependency was written — the driver statement, socket link, or platform <code>default</code> expression that produced it — for diagnostics.</td></tr>
+</table>
+
+<h2>Can depend on</h2>
+<ul class="dep-list">
+<li><a href="element-analysis.html"><code>ElementAnalysis</code></a></li><li><a href="parsing.html"><code>Parsing</code></a></li><li><a href="symbol-table.html"><code>SymbolTable</code></a></li></ul>
+
+<h2>Depended on by</h2>
+<ul class="dep-list">
+<li><a href="check-package.html"><code>CheckPackage</code></a></li><li><a href="combinational-cycle-check.html"><code>CombinationalCycleCheck</code></a></li><li><a href="dependson-analysis.html"><code>DependsonAnalysis</code></a></li><li><a href="elaboration.html"><code>Elaboration</code></a></li></ul>
+
+<h2>Summary</h2>
+<p>Walks the module's driver statements (plain drivers, indexed memory writes, <code>:=:</code> socket links, it-blocks of submodule/socket instances, memory bodies and <code>on</code> regions) and adds an edge from each driven component to every component referenced by its RHS, by its enclosing <code>when</code> guards and <code>match</code> subjects, and — for indexed writes — by its index expression. Continuous drivers (<code>:=</code>) yield combinational edges; latched drivers (<code>&lt;=</code>) and memory writes yield sequential edges. <code>let</code> bindings are beta-reduced: a reference to a bound name contributes edges to the binding's RHS references. Socket links transfer the dependency along each channel from the driving side to the receiving side. Synthesized outgoing ports driven by a platform's <code>default &lt;EXPR&gt;</code> also contribute combinational edges to the components the default expression references. Self-loops are allowed: the <a href="combinational-cycle-check.html"><code>CombinationalCycleCheck</code></a> uses them to report one-component loops. Consumers include the combinational cycle check, <a href="dependson-analysis.html"><code>DependsonAnalysis</code></a>, and alias resolution in <a href="elaboration.html"><code>Elaboration</code></a>.</p>
+
+<h2>Pseudocode</h2>
+<pre><code>build_dependency_graph(db, symbol_id):
+    element_analysis = get_element_analysis(symbol_id) -&gt; Arc&lt;ElementAnalysis&gt;
+    symboltable = get_symboltable() -&gt; Arc&lt;SymbolTable&gt;
+    parsing = get_parsing(symboltable.symbol(symbol_id).location().package()) -&gt; Arc&lt;Parsing&gt;
+    nodes = every component of element_analysis
+    collect_driver_edges over the module's statements:
+        for each driver statement:
+            add edge target -&gt; each component referenced in the RHS
+                kind = Combinational for `:=`, Sequential for `&lt;=`
+            add edges to the components referenced by enclosing
+                `when` guards / `match` subjects
+        for each `:=:` socket link:
+            pair channels by matching suffixes; add a Combinational edge
+                from the receiving side to the driving side
+        for each submodule / socket instance / component with an it-block:
+            recurse with the instance name as `it` context
+        for each memory body and `on` region:
+            recurse; indexed writes add Sequential edges for the index
+                expression, the written expression, and enclosing guards
+        for each `let`:
+            beta-reduce references to the binding's RHS references
+    for each synthetic outgoing component with a platform `default &lt;EXPR&gt;`:
+        expr_parsing = get_parsing(expr_location.package()) -&gt; Arc&lt;Parsing&gt;
+        add Combinational edges to every component the default expression references
+    return Arc&lt;DependencyGraph&gt; { nodes, edges }</code></pre>
+
+<dl class="meta">
+<dt>Getter</dt><dd><code>get_dependency_graph</code></dd>
+<dt>Build function</dt><dd><code>virdant/src/analysis/dependency.rs</code></dd>
+<dt>Kind</dt><dd>derived</dd>
+</dl>
+
+<footer>Part of the <a href="index.html">Virdant Db query wiki</a>.</footer>
+</body>
+</html>

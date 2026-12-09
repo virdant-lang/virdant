@@ -1,0 +1,54 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>ExprRoots — Virdant Db wiki</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<h1>ExprRoots <span class="qkind">derived</span></h1>
+<p class="summary">Lists the locations of an item's expression roots — the top-level expressions (drivers, guards, initial statements) that each get their own memoized <a href="typing.html"><code>Typing</code></a> pass.</p>
+
+<h2>Query key</h2>
+<p><code>symbol_id: SymbolId</code> — the item (usually a mod def) whose expression roots are wanted.</p>
+
+<h2>Result type</h2>
+<p><code>Arc&lt;Vec&lt;ExprRoot&gt;&gt;</code> — one entry per expression root, in source order. <code>ExprRoot</code> is a single-field struct:</p>
+<table>
+<tr><th>Field</th><th>Type</th><th>Description</th></tr>
+<tr><td><code>location</code></td><td><code>Location</code></td><td>Package and AST node id of the root expression node.</td></tr>
+</table>
+
+<h2>Can depend on</h2>
+<ul class="dep-list">
+<li><a href="parsing.html"><code>Parsing</code></a></li><li><a href="symbol-table.html"><code>SymbolTable</code></a></li></ul>
+
+<h2>Depended on by</h2>
+<ul class="dep-list">
+<li><a href="exprroot-for.html"><code>ExprRootFor</code></a></li><li><a href="type-check.html"><code>TypeCheck</code></a></li><li><a href="typeof.html"><code>Typeof</code></a></li></ul>
+<h2>Summary</h2>
+<p>Type checking is organized per expression root rather than per item: this query finds those roots purely from syntax, so every <a href="typing.html"><code>Typing</code></a> instance is keyed by a single root expression and independent roots are typed separately. The roots are identified by <code>PackageAnalysis::add_item_expr_roots</code>, the same syntactic walk that powers the <a href="package-analysis.html"><code>PackageAnalysis</code></a>, keeping the definition of "expression root" consistent across analyses. <a href="exprroot-for.html"><code>ExprRootFor</code></a> answers the inverse question: which root contains a given location.</p>
+
+<h2>Pseudocode</h2>
+<pre><code>find_exprroots(db, symbol_id) -&gt; Arc&lt;Vec&lt;ExprRoot&gt;&gt;:
+    symboltable = get_symboltable() -&gt; SymbolTable
+    symbol = symboltable.symbol(symbol_id)
+    package = symbol.location().package()
+    parsing = get_parsing(package) -&gt; Parsing
+    item_node = parsing.ast_node(symbol.location().ast_node_id())
+    ast_node_ids = []
+    PackageAnalysis::add_item_expr_roots(item_node, &amp;mut ast_node_ids)
+        # pure syntax walk: driver rhs, initial rhs, when-guards, ...
+    return Arc::new(ast_node_ids
+        .map(|id| ExprRoot::new(Location(package, id)))
+        .collect())</code></pre>
+
+<dl class="meta">
+<dt>Getter</dt><dd><code>get_exprroots</code></dd>
+<dt>Build function</dt><dd><code>virdant/src/queries/syntax.rs</code></dd>
+<dt>Kind</dt><dd>derived</dd>
+</dl>
+
+<footer>Part of the <a href="index.html">Virdant Db query wiki</a>.</footer>
+</body>
+</html>

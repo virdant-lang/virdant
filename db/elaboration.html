@@ -1,0 +1,77 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Elaboration — Virdant Db wiki</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<h1>Elaboration <span class="qkind">derived</span></h1>
+<p class="summary">Produces the flat, signal-level view of a module hierarchy: every component of the top module and of all inlined submodule and socket instances, each with its fully-qualified path, type, driver, and optional alias/clock references, indexed by dense <code>SignalId</code>s.</p>
+
+<h2>Query key</h2>
+<p><code>top: SymbolId</code> — the symbol of the top module to elaborate.</p>
+
+<h2>Result type</h2>
+<p><code>Arc&lt;Elaboration&gt;</code> (<code>virdant/src/analysis/elaboration.rs</code>).</p>
+<table>
+<tr><th>Field</th><th>Type</th><th>Description</th></tr>
+<tr><td><code>components</code></td><td><code>Vec&lt;ElaboratedComponent&gt;</code></td><td>Every elaborated signal, in elaboration order; a component's <code>SignalId</code> is its index in this vector.</td></tr>
+<tr><td><code>path_to_id</code></td><td><code>IndexMap&lt;BString, SignalId&gt;</code></td><td>Reverse index: fully-elaborated path → <code>SignalId</code>.</td></tr>
+<tr><td><code>modules</code></td><td><code>Vec&lt;ElaboratedModule&gt;</code></td><td>The module instances discovered during elaboration (moddef symbol + path prefix).</td></tr>
+<tr><td><code>sockets</code></td><td><code>Vec&lt;ElaboratedSocket&gt;</code></td><td>The socket instances discovered during elaboration (socketdef symbol, role, path prefix).</td></tr>
+<tr><td><code>module_list</code></td><td><code>Vec&lt;(SymbolId, BString)&gt;</code></td><td>Flat <code>(moddef, prefix)</code> list mirroring <code>modules</code>, for external consumers (e.g. ext-module builtins).</td></tr>
+</table>
+
+<h2>Can depend on</h2>
+<ul class="dep-list">
+<li><a href="dependency-graph.html"><code>DependencyGraph</code></a></li><li><a href="driver-analysis.html"><code>DriverAnalysis</code></a></li><li><a href="element-analysis.html"><code>ElementAnalysis</code></a></li><li><a href="packages.html"><code>Packages</code></a></li><li><a href="parsing.html"><code>Parsing</code></a></li><li><a href="symbol-table.html"><code>SymbolTable</code></a></li><li><a href="type-at.html"><code>TypeAt</code></a></li><li><a href="type-index.html"><code>TypeIndex</code></a></li></ul>
+
+<h2>Depended on by</h2>
+<p>No queries depend on this one.</p>
+
+<h2>Summary</h2>
+<p>Elaboration inlines submodule and socket instantiations recursively: it walks the top module's statements, and for each instance walks the child module's body under a prefixed path, accumulating one <code>ElaboratedComponent</code> per signal. Each component records its type (resolved with <a href="type-at.html"><code>TypeAt</code></a>), its driver copied from the owning module's <a href="driver-analysis.html"><code>DriverAnalysis</code></a> (with the site — which module and element the driver statement belongs to — since <code>incoming</code> ports and parent-driven socket channels are driven from the parent), its driver scope, memory depth and image annotation, and the mono type arguments of its generic instance. The walk does <em>not</em> call <code>Elaboration</code> recursively for children; everything is inlined in one pass. After the walk, <code>:=:</code> socket connections are resolved into aliases between channel pairs, and any component whose driver is a bare reference expression gets an alias to the <code>SignalId</code> it names — with the reference's meaning taken from the writing module's <a href="dependency-graph.html"><code>DependencyGraph</code></a> rather than re-resolved here, so elaboration agrees with every other analysis about what <code>it</code> and shadowed names mean.</p>
+
+<h2>Pseudocode</h2>
+<pre><code>build_elaboration(db, top):
+    elaborate_module(db, top, "top", ...):
+        symboltable = get_symboltable() -&gt; Arc&lt;SymbolTable&gt;
+        parsing = get_parsing(location.package()) -&gt; Arc&lt;Parsing&gt;
+        element_analysis = get_element_analysis(moddef) -&gt; Arc&lt;ElementAnalysis&gt;
+        driver_analysis = get_driver_analysis(moddef) -&gt; Arc&lt;DriverAnalysis&gt;
+        for each component:
+            typ = get_type_at(typ_node.location()) -&gt; Option&lt;Type&gt;
+            record an ElaboratedComponent (driver from driver_analysis,
+                with the DriverSite of the statement that wrote it)
+        for each socket instance:
+            packages = get_packages() -&gt; Arc&lt;PackageTable&gt;
+            socket_def_parsing = get_parsing(socketdef_package) -&gt; Arc&lt;Parsing&gt;
+            for each channel:
+                typ = get_type_at(channel type node) -&gt; Option&lt;Type&gt;
+        for each submodule instance:
+            instantiation_target(...) -&gt; ...                    # helper in types/typedef.rs
+                get_packages() -&gt; Arc&lt;PackageTable&gt;
+                get_type_index() -&gt; Arc&lt;TypeIndex&gt;              # instantiation_args
+            recurse inline (prefix = "top.&lt;instance&gt;") — never via get_elaboration
+    for each `:=:` socket connection recorded during the walk:
+        alias the sink-side channel to the source-side SignalId
+    for each component whose driver is a bare reference:
+        parsing = get_parsing(driver_location.package()) -&gt; Arc&lt;Parsing&gt;
+        graph = get_dependency_graph(driver_site.moddef) -&gt; Arc&lt;DependencyGraph&gt;
+        element_analysis = get_element_analysis(driver_site.moddef) -&gt; Arc&lt;ElementAnalysis&gt;
+        resolve the alias target SignalId under the driver's scope prefix
+    return Arc&lt;Elaboration&gt; { components, path_to_id, modules, sockets, module_list }</code></pre>
+
+<h2>Details</h2>
+<p>Each <code>ElaboratedComponent</code> exposes: <code>id</code> (dense <code>SignalId</code>), <code>path</code> (fully-qualified), <code>typ</code>, <code>component_kind</code>, <code>driver_type</code>, <code>driver</code> (optional <code>Driver</code> from the owning module's driver analysis), <code>initial_expr</code> (RHS of an <code>initial</code> statement, if any), <code>alias</code> (the <code>SignalId</code> it copies from, via socket connection or bare-reference driver), <code>clock</code> (its clock signal, for registers), <code>env</code> (the mono type arguments of its generic instance), <code>driver_scope</code> (the scope in which the driver expression's references resolve — the parent module for <code>incoming</code> ports and parent-driven socket channels), <code>depth</code> (words held, for memories), and <code>image</code> (the resolved <code>@image</code>/<code>@image_hex</code>/<code>@image_inline</code> annotation, for memories).</p>
+
+<dl class="meta">
+<dt>Getter</dt><dd><code>get_elaboration</code></dd>
+<dt>Build function</dt><dd><code>virdant/src/analysis/elaboration.rs</code></dd>
+<dt>Kind</dt><dd>derived</dd>
+</dl>
+
+<footer>Part of the <a href="index.html">Virdant Db query wiki</a>.</footer>
+</body>
+</html>

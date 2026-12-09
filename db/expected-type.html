@@ -1,0 +1,90 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>ExpectedType — Virdant Db wiki</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<h1>ExpectedType <span class="qkind">derived</span></h1>
+<p class="summary">Computes the type an expression root's expression must have, derived from its parent node — the driven component for drivers, <code>Clock</code> for <code>on</code> clauses, <code>Bit</code> for <code>if</code> guards, and so on.</p>
+
+<h2>Query key</h2>
+<p><code>exprroot: ExprRoot</code> — the expression root whose expression's expected type is wanted.</p>
+
+<h2>Result type</h2>
+<p><code>Option&lt;Type&gt;</code> — the expected type, or <code>None</code> when the expression's type is not constrained by its context (an unconstrained <code>match</code> subject, a statement-<code>let</code> body, or context that failed to resolve).</p>
+
+<h2>Can depend on</h2>
+<ul class="dep-list">
+<li><a href="ctor-signature.html"><code>CtorSignature</code></a></li><li><a href="element-analysis.html"><code>ElementAnalysis</code></a></li><li><a href="expected-type.html"><code>ExpectedType</code></a></li><li><a href="parsing.html"><code>Parsing</code></a></li><li><a href="symbol-table.html"><code>SymbolTable</code></a></li><li><a href="type-at.html"><code>TypeAt</code></a></li><li><a href="typedef.html"><code>TypeDef</code></a></li></ul>
+
+<h2>Depended on by</h2>
+<ul class="dep-list">
+<li><a href="typing.html"><code>Typing</code></a></li>
+</ul>
+<h2>Summary</h2>
+<p>This query drives bidirectional type checking: <a href="typing.html"><code>Typing</code></a> fetches the expected type of each expression root and checks the expression against it rather than merely inferring. The answer depends entirely on the parent of the expression root: a driver or <code>initial</code> statement expects its target component's type (resolving <code>it</code>-references against the enclosing component/submodule/socket name); a component's or memory region's <code>on</code> clause expects <code>Clock</code>; an <code>if</code> guard expects <code>Bit</code>; a platform <code>default</code> clause expects the port's declared type; an enum enumerant value expects the enum's width as a word type. For nested scope forms the expected type is inherited: <code>if</code>/<code>match</code> arm bodies recurse on the enclosing scope's own expression root. An untyped <code>let</code> binding flows its type back from its first usage (beta-reduction), including through constructor payload positions, where <a href="ctor-signature.html"><code>CtorSignature</code></a> supplies the parameter type.</p>
+
+<h2>Pseudocode</h2>
+<pre><code>build_expected_type(db, exprroot) -&gt; Option&lt;Type&gt;:
+    parsing = get_parsing(exprroot.location().package()) -&gt; Parsing
+    symboltable = get_symboltable() -&gt; SymbolTable
+    node = parsing.ast_node(exprroot.location().ast_node_id())
+    match node.parent().payload():
+        Component:
+            return Some(Clock)                # `on &lt;CLOCK&gt;` clause
+        DefaultClause:
+            typ_node = parent.parent().typ()
+            t = get_type_at(typ_node.location()) -&gt; Option&lt;Type&gt;
+            return t
+        Driver | InitialDriver | IndexedDriver:
+            lhs_path = parent.child(0).path(), with `it.` resolved against the
+                enclosing Submodule / Component / Socket name
+            element_analysis = get_element_analysis(moddef.id()) -&gt; ElementAnalysis
+            return element_analysis.type_of_dotted(lhs_path)
+                # IndexedDriver: last child (the written value) gets the
+                # component's type; a dynamic index child gets Word[depth]
+        LetBinding:
+            if ascribed:
+                t = get_type_at(typ_node.location()) -&gt; Option&lt;Type&gt;
+                return t
+            first_use = find_first_reference(let_body, binding_name), else None
+            return expected_type_at_reference(first_use):
+                through Driver/InitialDriver:
+                    build_expected_type(ExprRoot(reference.location)) -&gt; Option&lt;Type&gt;
+                through ExprCtor `@Ctor(payload)`:
+                    ctor_typ = scope_expected_type(parent) -&gt; Option&lt;Type&gt;
+                        # ancestor-syntax walk; may end in:
+                        t = get_type_at(ascription_typ_node.location()) -&gt; Option&lt;Type&gt;
+                        build_expected_type(ExprRoot(node.location)) -&gt; Option&lt;Type&gt;
+                    sig = get_ctor_signature(ctor_symbol.id()) -&gt; Signature
+                    return substitute(sig.parameters[position], ctor_typ.args)
+                through ExprAs:
+                    t = get_type_at(typ_node.location()) -&gt; Option&lt;Type&gt;
+                through ExprParen: recurse on parent
+        Let:
+            return None                   # statement-let body is not a value expression
+        If:
+            if node is a guard: return Some(Bit)
+            else: return build_expected_type(ExprRoot(parent.location)) -&gt; Option&lt;Type&gt;
+        Match:
+            if node is the subject: return None
+            else: return build_expected_type(ExprRoot(parent.location)) -&gt; Option&lt;Type&gt;
+        Enumerant:
+            typedef = get_typedef(enum_symbol.id()) -&gt; TypeDef
+            return typedef.width.map(|w| Type::Word(w))
+    return None</code></pre>
+
+<h2>Details</h2>
+<p>The <code>scope_expected_type</code> helper deliberately avoids querying <a href="typeof.html"><code>Typeof</code></a>: the ctor-payload case can be reached while the very <a href="typing.html"><code>Typing</code></a> that would answer it is still being built, so it derives the type purely from ancestor syntax instead. <a href="expected-type.html"><code>ExpectedType</code></a> recursing on an enclosing scope's expression root is a self-dependency — fine, since each scope form strictly reduces.</p>
+
+<dl class="meta">
+<dt>Getter</dt><dd><code>get_expected_type</code></dd>
+<dt>Build function</dt><dd><code>virdant/src/queries/typing.rs</code></dd>
+<dt>Kind</dt><dd>derived</dd>
+</dl>
+
+<footer>Part of the <a href="index.html">Virdant Db query wiki</a>.</footer>
+</body>
+</html>

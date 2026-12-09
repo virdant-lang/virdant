@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>SymbolReferences — Virdant Db wiki</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<h1>SymbolReferences <span class="qkind">derived</span></h1>
+<p class="summary">Finds every reference to a resolved symbol — built on <a href="symbol-table.html"><code>SymbolTable</code></a> resolution and <a href="element-analysis.html"><code>ElementAnalysis</code></a> rather than raw name matching.</p>
+
+<h2>Query key</h2>
+<p><code>symbol_id: SymbolId</code> — the symbol whose references are wanted.</p>
+
+<h2>Result type</h2>
+<p><code>Arc&lt;Vec&lt;crate::queries::symbol_references::SymbolReferenceEntry&gt;&gt;</code>. Each <code>SymbolReferenceEntry</code> (<code>virdant/src/queries/symbol_references.rs</code>) is:</p>
+<table>
+<tr><th>Field</th><th>Type</th><th>Description</th></tr>
+<tr><td><code>location</code></td><td><code>Location</code></td><td>Where the reference is written.</td></tr>
+<tr><td><code>kind</code></td><td><code>SymbolReferenceKind</code></td><td><code>Of</code> — an <code>Ofness</code> reference (type positions, <code>of</code> clauses, platform <code>for</code> clauses); <code>Expr</code> — a component reference in an expression; <code>Target</code> — a driver target or <code>unused</code> mark.</td></tr>
+</table>
+
+<h2>Can depend on</h2>
+<ul class="dep-list">
+<li><a href="element-analysis.html"><code>ElementAnalysis</code></a></li><li><a href="packages.html"><code>Packages</code></a></li><li><a href="parsing.html"><code>Parsing</code></a></li><li><a href="symbol-table.html"><code>SymbolTable</code></a></li></ul>
+
+<h2>Depended on by</h2>
+<p>No queries depend on this one.</p>
+
+<h2>Summary</h2>
+<p>The strategy splits on the target's symbol kind. For elements of a moddef — components, submodules, sockets — the reference set lives in the parent moddef's <a href="element-analysis.html"><code>ElementAnalysis</code></a>, which already resolved every expression path (including dotted field-access paths); entries are filtered to the target element and classified by reference kind. For items (moddefs, structdefs, socketdefs, platforms, …), the build walks every package's parse tree and keeps every <code>Ofness</code> node whose (qualified or unqualified) name resolves, via <code>SymbolTable::resolve_item</code>, to the target. Resolution, not spelling: a bare name in a package that merely <em>imports</em> the target's package does not count, since bare names never resolve into imported packages. Synthetic elements (platform-inherited ports) have no <code>SymbolId</code> in the symbol table, so they cannot be reference targets. Used by rename and find-references tooling.</p>
+
+<h2>Pseudocode</h2>
+<pre><code>build_symbol_references(db, symbol_id):
+    target = get_symboltable().symbol(symbol_id)
+    if target.kind() in { Component, Submodule, Socket }:
+        parent = get_symboltable().symbol(target.parent_id())
+        analysis = get_element_analysis(parent.id()) -&gt; Arc&lt;ElementAnalysis&gt;
+        for each (location, (element_id, kind)) in analysis.references():
+            if element_id is the target element:
+                push SymbolReferenceEntry { location, kind }
+        return Arc&lt;Vec&lt;SymbolReferenceEntry&gt;&gt;(entries)
+    else:   # an item
+        packages = get_packages() -&gt; Arc&lt;PackageTable&gt;
+        for each package in packages:
+            parsing = get_parsing(package) -&gt; Arc&lt;Parsing&gt;
+            for every Ofness node in the parse tree:
+                if the written name resolves (via SymbolTable::resolve_item)
+                        to the target:
+                    push SymbolReferenceEntry { location, kind: Of }
+        return Arc&lt;Vec&lt;SymbolReferenceEntry&gt;&gt;(entries)</code></pre>
+
+<dl class="meta">
+<dt>Getter</dt><dd><code>get_symbol_references</code></dd>
+<dt>Build function</dt><dd><code>virdant/src/queries/symbol_references.rs</code></dd>
+<dt>Kind</dt><dd>derived</dd>
+</dl>
+
+<footer>Part of the <a href="index.html">Virdant Db query wiki</a>.</footer>
+</body>
+</html>

@@ -1,0 +1,77 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>DriverAnalysis — Virdant Db wiki</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<h1>DriverAnalysis <span class="qkind">derived</span></h1>
+<p class="summary">Extracts every driver assigned to each component of a module — simple expressions, memory writes, bidirectional <code>:=:</code> links, <code>when</code> conditionals, and <code>match</code> drivers — recording each driver's type and location, the targets of <code>initial</code> statements, and driver-placement diagnostics.</p>
+
+<h2>Query key</h2>
+<p><code>symbol_id: SymbolId</code> — the symbol of the module (moddef) whose drivers are extracted.</p>
+
+<h2>Result type</h2>
+<p><code>Arc&lt;DriverAnalysis&gt;</code> (<code>virdant/src/analysis/drivers.rs</code>).</p>
+<table>
+<tr><th>Field</th><th>Type</th><th>Description</th></tr>
+<tr><td><code>drivers</code></td><td><code>IndexMap&lt;ElementId, Vec&lt;Driver&gt;&gt;</code></td><td>The drivers assigned to each component, keyed by the component's <code>ElementId</code> in the module's <a href="element-analysis.html"><code>ElementAnalysis</code></a>. Initial statements are not drivers and never appear here.</td></tr>
+<tr><td><code>initials</code></td><td><code>IndexMap&lt;ElementId, Vec&lt;Location&gt;&gt;</code></td><td>Location of the RHS expression of each <code>initial</code> statement, keyed by the targeted component.</td></tr>
+<tr><td><code>diagnostics</code></td><td><code>Vec&lt;Diagnostic&gt;</code></td><td>Driver-placement diagnostics collected while walking the module body (e.g. <code>MultipleDrivers</code> within a single clause, <code>InitialInsideIfMatch</code>, memory <code>on</code>-region violations, <code>NotIt</code> hints).</td></tr>
+</table>
+
+<h2>Can depend on</h2>
+<ul class="dep-list">
+<li><a href="element-analysis.html"><code>ElementAnalysis</code></a></li><li><a href="parsing.html"><code>Parsing</code></a></li><li><a href="symbol-table.html"><code>SymbolTable</code></a></li></ul>
+
+<h2>Depended on by</h2>
+<ul class="dep-list">
+<li><a href="check-drivers.html"><code>CheckDrivers</code></a></li><li><a href="check-initial.html"><code>CheckInitial</code></a></li><li><a href="cross-package-checks.html"><code>CrossPackageChecks</code></a></li><li><a href="elaboration.html"><code>Elaboration</code></a></li></ul>
+
+<h2>Summary</h2>
+<p>Walks the module's statement tree and records, for every component, how it is driven: a plain continuous or latched expression, a write to one word of a memory, a bidirectional socket link, or a structured <code>when</code>/<code>match</code> driver tree. The walk recurses into it-blocks of submodule and socket instances (with <code>it</code> rewritten against the instance name), memory bodies and their <code>on &lt;clock&gt;</code> regions, and beta-reduces references through <code>let</code> bindings. Drivers for ports synthesized from a platform's <code>default &lt;EXPR&gt;</code> clause are added here too: a synthetic outgoing port with no driver of its own is driven by the platform's default expression (which may live in the platform's own package). The result feeds driver checking (<a href="check-drivers.html"><code>CheckDrivers</code></a>) and <a href="elaboration.html"><code>Elaboration</code></a>.</p>
+
+<h2>Pseudocode</h2>
+<pre><code>build_driver_analysis(db, symbol_id):
+    symboltable = get_symboltable() -&gt; Arc&lt;SymbolTable&gt;
+    parsing = get_parsing(symboltable.symbol(symbol_id).location().package()) -&gt; Arc&lt;Parsing&gt;
+    element_analysis = get_element_analysis(symbol_id) -&gt; Arc&lt;ElementAnalysis&gt;
+    collect_block_drivers over the module's statements:
+        for each driver / initial statement:
+            resolve the target path (with `it` context) to an ElementId
+            record the Driver (Expr / Write / Bidirectional) or the initial location
+        for each `when` / `match` statement:
+            recurse into each arm, building nested Driver::If / Driver::Match
+        for each submodule / socket instance:
+            recurse into its it-block with the instance name as `it` context
+        for each memory body (including `on` regions):
+            recurse; indexed writes become Driver::Write
+        for each `let`:
+            beta-reduce references to the binding's RHS components
+    for each synthetic outgoing component with a platform `default &lt;EXPR&gt;`
+            and no driver of its own:
+        add Driver::Expr(Continuous, default_expr_location)
+    return Arc&lt;DriverAnalysis&gt; { drivers, initials, diagnostics }</code></pre>
+
+<h2>Details</h2>
+<p>Each <code>Driver</code> is one of:</p>
+<ul>
+<li><code>Expr(DriverType, Location)</code> — a plain continuous (<code>:=</code>) or latched (<code>&lt;=</code>) driver, with the location of the RHS expression.</li>
+<li><code>Write { driver_type, stmt, index, rhs }</code> — a write to one word of a memory (<code>mem[dyn idx] &lt;= rhs</code> or <code>mem[3] &lt;= rhs</code>); <code>index</code> is the index expression's location or the constant itself, and <code>rhs</code> is the written expression. The <code>:=</code> spelling of a memory write is diagnosed (<code>MemoryAssignInsteadOfLassign</code>) but still writes.</li>
+<li><code>Bidirectional(Location)</code> — one side of a <code>:=:</code> socket link.</li>
+<li><code>If(DriverIf)</code> — a <code>when</code> conditional: clauses of (guard location, sub-driver) plus an optional <code>else</code>.</li>
+<li><code>Match(DriverMatch)</code> — a <code>match</code> driver: subject location, arms of (pattern location, sub-driver), optional <code>else</code>.</li>
+<li><code>Absent</code> — a <code>when</code>-clause position in which this component is not driven; it must still be represented so the clause's guard is not silently dropped for other drivers in the same statement tree.</li>
+</ul>
+<p>Within a single <code>when</code> clause or <code>match</code> arm, a component driven more than once is flagged <code>MultipleDrivers</code> here (the clause later collapses to one <code>Driver</code>, so this is the only point the conflict is visible); conflicts across separate statements are caught by <a href="check-drivers.html"><code>CheckDrivers</code></a>.</p>
+
+<dl class="meta">
+<dt>Getter</dt><dd><code>get_driver_analysis</code></dd>
+<dt>Build function</dt><dd><code>virdant/src/analysis/drivers.rs</code></dd>
+<dt>Kind</dt><dd>derived</dd>
+</dl>
+
+<footer>Part of the <a href="index.html">Virdant Db query wiki</a>.</footer>
+</body>
+</html>

@@ -1,0 +1,53 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Check — Virdant Db wiki</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<h1>Check <span class="qkind">derived</span></h1>
+<p class="summary">Computes the whole-project diagnostic set: every package's <code>CheckPackage</code> plus the cross-package checks, deduplicated and sorted by source region.</p>
+
+<h2>Query key</h2>
+<p>This query takes no parameters — it is memoized globally.</p>
+
+<h2>Result type</h2>
+<p><code>Arc&lt;Vec&lt;Diagnostic&gt;&gt;</code> — every diagnostic in the project, sorted by (package name, region start, region end), with duplicate <code>ReferencedWhileNotPub</code> warnings collapsed.</p>
+
+<h2>Can depend on</h2>
+<ul class="dep-list">
+<li><a href="check-package.html"><code>CheckPackage</code></a></li><li><a href="cross-package-checks.html"><code>CrossPackageChecks</code></a> (its build function is invoked directly)</li><li><a href="packages.html"><code>Packages</code></a></li></ul>
+
+<h2>Depended on by</h2>
+<p>No queries depend on this one.</p>
+
+<h2>Summary</h2>
+<p>This is the top-level "compile and tell me everything wrong" query. It concatenates one <a href="check-package.html"><code>CheckPackage</code></a> per package (from <a href="packages.html"><code>Packages</code></a>) with the <a href="cross-package-checks.html"><code>CrossPackageChecks</code></a> result — the build function calls <code>cross_package_checks</code> directly rather than through a memoized getter — then finalizes the set: duplicate <code>ReferencedWhileNotPub</code> warnings (which several independent analyses can emit for the same item/package/referencing-package triple) are collapsed, and the remaining diagnostics are ordered by source region. Clients that only need one package's diagnostics should prefer <a href="diagnostics-for.html"><code>DiagnosticsFor</code></a>, which avoids materializing the whole project's set.</p>
+
+<h2>Pseudocode</h2>
+<pre><code>check(db) -&gt; Arc&lt;Vec&lt;Diagnostic&gt;&gt;:
+    packages = get_packages() -&gt; Arc&lt;PackageTable&gt;
+    for package in packages.ids():
+        get_check_package(package) -&gt; Arc&lt;Vec&lt;Diagnostic&gt;&gt;      # CheckPackage
+    cross_package_checks(db) -&gt; Arc&lt;Vec&lt;Diagnostic&gt;&gt;            # CrossPackageChecks
+    #   (direct call into that query's build function; its own
+    #    dependencies are listed on its page)
+    finalize_diagnostics(db, diagnostics):
+        get_packages() -&gt; Arc&lt;PackageTable&gt;
+        collapse duplicate ReferencedWhileNotPub warnings
+        sort by (package name, start, end)
+    return Arc::new(diagnostics)</code></pre>
+
+<h2>Details</h2>
+<p>Per-package checks (syntax, drivers, initials, match coverage, typecheck, clocks, dependson contracts, ...) live in <a href="check-package.html"><code>CheckPackage</code></a>; checks that cannot be attributed to a single package (global symbol-table/type-index diagnostics, pub visibility, module-instantiation cycles, <code>@noinitial</code> platform enforcement, combinational cycles) live in <a href="cross-package-checks.html"><code>CrossPackageChecks</code></a>. The <code>ReferencedWhileNotPub</code> de-duplication must see the whole concatenated set to collapse the copies emitted independently by per-item analyses and by the pub-visibility walk.</p>
+
+<dl class="meta">
+<dt>Getter</dt><dd><code>check</code></dd>
+<dt>Build function</dt><dd><code>virdant/src/queries/check.rs</code></dd>
+<dt>Kind</dt><dd>derived</dd>
+</dl>
+
+<footer>Part of the <a href="index.html">Virdant Db query wiki</a>.</footer>
+</body>
+</html>

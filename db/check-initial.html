@@ -1,0 +1,85 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>CheckInitial — Virdant Db wiki</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<h1>CheckInitial <span class="qkind">derived</span></h1>
+<p class="summary">Validates the <code>initial</code> statements of one module: targets must be registers, values must be constant clock-domain expressions, and each register may carry at most one <code>initial</code>.</p>
+
+<h2>Query key</h2>
+<p><code>symbol_id: SymbolId</code> — the item (module) whose <code>initial</code> statements are checked. External (<code>ext mod</code>) modules return no diagnostics.</p>
+
+<h2>Result type</h2>
+<p><code>Arc&lt;Vec&lt;Diagnostic&gt;&gt;</code> — every <code>initial</code>-related diagnostic for the module, each anchored at the region of the offending <code>initial</code> statement.</p>
+
+<h2>Can depend on</h2>
+<ul class="dep-list">
+<li><a href="driver-analysis.html"><code>DriverAnalysis</code></a></li><li><a href="element-analysis.html"><code>ElementAnalysis</code></a></li><li><a href="parsing.html"><code>Parsing</code></a></li><li><a href="symbol-location.html"><code>SymbolLocation</code></a></li><li><a href="symbol-table.html"><code>SymbolTable</code></a></li></ul>
+
+<h2>Depended on by</h2>
+<ul class="dep-list">
+<li><a href="check-package.html"><code>CheckPackage</code></a></li>
+</ul>
+
+<h2>Summary</h2>
+<p>For every <code>initial</code> statement recorded in the module's <a href="driver-analysis.html"><code>DriverAnalysis</code></a>, this query checks the target and the value. A memory target is unsupported (contents come from <code>@image</code>-style attributes) and emits <code>MemoryInitialUnsupported</code>; a non-register target emits <code>InitialForNonReg</code>; a register with more than one <code>initial</code> emits <code>InitialMultiple</code> on every statement after the first. The value must infer <code>Domain::Constant</code> in the clock-domain lattice — the authority on constant-ness here is a fresh <code>Clocking</code> (not the memoized <a href="clock-check.html"><code>ClockCheck</code></a> result) in which the module's provably-constant components are substituted as <code>Constant</code>; a value that does not infer <code>Constant</code> emits <code>InitialNotConstant</code>. Placement errors (<code>InitialInsideIfMatch</code>) and target-resolution errors (<code>UnresolvedComponent</code>) are reported during driver analysis instead, not here. Called per module from <a href="check-package.html"><code>CheckPackage</code></a>.</p>
+
+<h2>Pseudocode</h2>
+<pre><code>check_initial(db, symbol_id) -&gt; Arc&lt;Vec&lt;Diagnostic&gt;&gt;:
+    symboltable = get_symboltable() -&gt; Arc&lt;SymbolTable&gt;
+    symbol = symboltable.symbol(symbol_id)
+    parsing = get_parsing(symbol.package) -&gt; Arc&lt;Parsing&gt;
+    location = get_symbol_location(symbol_id) -&gt; Location
+    moddef_node = parsing.ast_node(location.ast_node_id)
+    if moddef_node is not a non-ext ModDef:
+        return []
+    element_analysis = get_element_analysis(symbol_id) -&gt; Arc&lt;ElementAnalysis&gt;
+    driver_analysis = get_driver_analysis(symbol_id) -&gt; Arc&lt;DriverAnalysis&gt;
+    clocking = constant_clocking(db, symbol_id, element_analysis, driver_analysis):
+        candidates = stateless components with exactly one unconditional
+                     expression driver (from driver_analysis.drivers())
+        loop:
+            clocking = fresh Clocking over the element tree
+            clocking.set_constant_components(constant_ids)
+            for (comp, driver_loc) in candidates not yet constant:
+                parsing = get_parsing(driver_loc.package) -&gt; Arc&lt;Parsing&gt;
+                if clocking.infer_expr(driver_node) == Constant:
+                    constant_ids.insert(comp); changed = true
+            if not changed: return clocking    # carries the complete set
+
+    for (comp_id, initial_locations) in driver_analysis.initials():
+        component = element_analysis.component(comp_id)
+        if component is a Memory:
+            for loc in initial_locations:
+                emit MemoryInitialUnsupported
+            continue
+        if component is not a register (reg / outgoing reg):
+            for loc in initial_locations:
+                region = region of the whole initial statement
+                emit InitialForNonReg
+        for loc in initial_locations:
+            parsing = get_parsing(loc.package) -&gt; Arc&lt;Parsing&gt;
+            rhs_node = parsing.ast_node(loc.ast_node_id)
+            # None (unresolvable name, cyclic let) does not cascade
+            if clocking.infer_expr(rhs_node) != Some(Domain::Constant):
+                emit InitialNotConstant
+        for loc in initial_locations[1:]:
+            emit InitialMultiple
+
+    return Arc::new(diagnostics)</code></pre>
+
+<h2>Details</h2>
+<p>Emitted diagnostics: <code>MemoryInitialUnsupported</code>, <code>InitialForNonReg</code>, <code>InitialNotConstant</code>, <code>InitialMultiple</code>. The provably-constant component set is computed by a fixed-point loop: each round builds a <em>fresh</em> <code>Clocking</code> (domains memoized before the set grew would be stale) and adds every candidate whose driver expression infers <code>Constant</code>, so chains of constant-valued wires qualify too. The simulator mirrors this rule: <code>Sim::apply_constant_values</code> settles exactly these components before evaluating initials. A component never carries <code>Domain::Constant</code> itself; it qualifies by being stateless combinational (<code>wire</code>/<code>net</code>/<code>outgoing</code>/<code>outgoing wire</code>) with a single unconditional expression driver.</p>
+
+<dl class="meta">
+<dt>Getter</dt><dd><code>check_initial</code></dd>
+<dt>Build function</dt><dd><code>virdant/src/queries/check_initial.rs</code></dd>
+<dt>Kind</dt><dd>derived</dd>
+</dl>
+
+<footer>Part of the <a href="index.html">Virdant Db query wiki</a>.</footer>
+</body>
+</html>

@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Source — Virdant Db wiki</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<h1>Source <span class="qkind input">input</span></h1>
+<p class="summary">The raw text of one package's source file, set directly by the tools rather than computed.</p>
+
+<h2>Query key</h2>
+<p><code>package: PackageId</code> — each package has its own memoized <code>Source</code> instance.</p>
+
+<h2>Result type</h2>
+<p><code>Source</code> — an in-memory source file together with the package it belongs to.</p>
+<table>
+<tr><th>Field</th><th>Type</th><th>Description</th></tr>
+<tr><td><code>package</code></td><td><code>PackageId</code></td><td>The package this source text belongs to.</td></tr>
+<tr><td><code>text</code></td><td><code>BString</code></td><td>The full file contents as raw bytes. Also provides offset ↔ line/column conversion helpers used when rendering diagnostics.</td></tr>
+</table>
+
+<h2>Can depend on</h2>
+<p>An input query — has no dependencies.</p>
+
+<h2>Depended on by</h2>
+<ul class="dep-list">
+<li><a href="parsing.html"><code>Parsing</code></a></li>
+</ul>
+
+<h2>Summary</h2>
+<p><code>Source</code> is the second root of the query database (the other is <a href="packages.html"><code>Packages</code></a>). Tools call <code>Db::set_source(package, source)</code> once per package, which stores the file contents in the cache and bumps the database revision. It is consumed almost exclusively by <a href="parsing.html"><code>Parsing</code></a>, which tokenizes and parses the text; everything downstream of parsing sees source positions only through regions carried by the parse. Because each package has a separate key, editing one package's file invalidates only that package's slice of the cache graph.</p>
+
+<h2>Pseudocode</h2>
+<pre><code>No build function — set via Db::set_source(package, source):
+    cache[Source(package)] = source
+    revision is bumped and all cached values are invalidated</code></pre>
+
+<dl class="meta">
+<dt>Getter</dt><dd><code>get_source</code></dd>
+<dt>Build function</dt><dd><code>virdant/src/db/guts.rs</code> (<code>Db::set_source</code>)</dd>
+<dt>Kind</dt><dd>input</dd>
+</dl>
+
+<footer>Part of the <a href="index.html">Virdant Db query wiki</a>.</footer>
+</body>
+</html>

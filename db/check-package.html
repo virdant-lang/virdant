@@ -1,0 +1,106 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>CheckPackage — Virdant Db wiki</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<h1>CheckPackage <span class="qkind">derived</span></h1>
+<p class="summary">Runs every check attributable to one package: its syntax errors and package-level checks, plus all per-item checks of its items (drivers, initials, match coverage, typecheck, clocks, dependson contracts, ...).</p>
+
+<h2>Query key</h2>
+<p><code>package: PackageId</code> — the package whose items are checked.</p>
+
+<h2>Result type</h2>
+<p><code>Arc&lt;Vec&lt;Diagnostic&gt;&gt;</code> — all diagnostics attributable to the package. Note that a few of these can anchor at a definition site in <em>another</em> package (a non-<code>pub</code> item referenced from here gets a copy at its definition); those copies belong to that other package's <a href="diagnostics-for.html"><code>DiagnosticsFor</code></a> set.</p>
+
+<h2>Can depend on</h2>
+<ul class="dep-list">
+<li><a href="check-drivers.html"><code>CheckDrivers</code></a></li><li><a href="check-initial.html"><code>CheckInitial</code></a></li><li><a href="clock-check.html"><code>ClockCheck</code></a></li><li><a href="dependency-graph.html"><code>DependencyGraph</code></a></li><li><a href="dependson-analysis.html"><code>DependsonAnalysis</code></a></li><li><a href="element-analysis.html"><code>ElementAnalysis</code></a></li><li><a href="location-region.html"><code>LocationRegion</code></a></li><li><a href="match-coverage.html"><code>MatchCoverage</code></a></li><li><a href="package-analysis.html"><code>PackageAnalysis</code></a></li><li><a href="packages.html"><code>Packages</code></a></li><li><a href="parsing.html"><code>Parsing</code></a></li><li><a href="platform-for.html"><code>PlatformFor</code></a></li><li><a href="ports-of.html"><code>PortsOf</code></a></li><li><a href="symbol-table.html"><code>SymbolTable</code></a></li><li><a href="type-at.html"><code>TypeAt</code></a></li><li><a href="type-check.html"><code>TypeCheck</code></a></li><li><a href="type-index.html"><code>TypeIndex</code></a></li><li><a href="typedef.html"><code>TypeDef</code></a></li></ul>
+
+<h2>Depended on by</h2>
+<ul class="dep-list">
+<li><a href="check.html"><code>Check</code></a></li><li><a href="diagnostics-for.html"><code>DiagnosticsFor</code></a></li></ul>
+
+<h2>Summary</h2>
+<p>This query is the per-package half of <a href="check.html"><code>Check</code></a>. It starts from the package's parse diagnostics, then runs the package-level syntactic checks (package name, known annotations, unused imports, qualified references, builtin modifier/name shadowing, socketdef domains and <code>on</code> clauses, terminator style). It then walks the package's items (fetched once from the <a href="symbol-table.html"><code>SymbolTable</code></a>) with the per-item queries — <a href="check-drivers.html"><code>CheckDrivers</code></a>, <a href="check-initial.html"><code>CheckInitial</code></a>, <a href="match-coverage.html"><code>MatchCoverage</code></a>, <a href="type-check.html"><code>TypeCheck</code></a> — followed by the moddef-specific analyses (<a href="element-analysis.html"><code>ElementAnalysis</code></a> diagnostics, <a href="clock-check.html"><code>ClockCheck</code></a>, exact port match for <code>for</code>-clauses) and the structural checks (enums, generics, socket connections, ext-mod generics, platform port kinds, memory images and styles, dependson contracts). Checks spanning packages live in <a href="cross-package-checks.html"><code>CrossPackageChecks</code></a>.</p>
+
+<h2>Pseudocode</h2>
+<pre><code>check_package(db, package) -&gt; Arc&lt;Vec&lt;Diagnostic&gt;&gt;:
+    parsing = get_parsing(package) -&gt; Arc&lt;Parsing&gt;
+    diagnostics.extend(parsing.diagnostics())
+
+    # package-level syntactic checks
+    check_package_names / check_unused_imports /
+    check_qualified_references / check_builtin_modifier /
+    check_builtin_name_shadowing:
+        get_packages() -&gt; Arc&lt;PackageTable&gt;
+    check_socketdef_domains / check_socketdef_and_platform_on_clauses:
+        get_type_at(...) -&gt; Option&lt;Type&gt;
+    check_qualified_references(...):
+        get_package_analysis(package) -&gt; Arc&lt;PackageAnalysis&gt;
+    symboltable = get_symboltable() -&gt; Arc&lt;SymbolTable&gt;
+    items = symboltable.items_in(package)
+    check_terminator_style(...): get_parsing(...) -&gt; Arc&lt;Parsing&gt;
+
+    for item in items (skipping platform items):
+        check_drivers(item.id) -&gt; Arc&lt;Vec&lt;Diagnostic&gt;&gt;          # CheckDrivers
+        check_initial(item.id) -&gt; Arc&lt;Vec&lt;Diagnostic&gt;&gt;          # CheckInitial
+    for item in items (skipping platform items):
+        get_match_coverage(item.id) -&gt; Arc&lt;Vec&lt;Diagnostic&gt;&gt;     # MatchCoverage
+    for item in items:
+        if item.kind == ModDef:
+            element_analysis = get_element_analysis(item.id) -&gt; Arc&lt;ElementAnalysis&gt;
+            diagnostics.extend(element_analysis.diagnostics())
+        typecheck(item.id) -&gt; Arc&lt;Vec&lt;Diagnostic&gt;&gt;              # TypeCheck
+        if item.kind == ModDef:
+            clock_analysis = get_clockcheck(item.id) -&gt; Arc&lt;Clocking&gt;  # ClockCheck
+            diagnostics.extend(clock_analysis.diagnostics())
+        if item.kind == ModDef:
+            check_platform_ports_for(db, item.id, ...):         # exact port match
+                get_platform_for(item.id) -&gt; Result&lt;Option&lt;SymbolId&gt;, Diagnostic&gt;
+                get_ports_of(item.id) -&gt; Arc&lt;Vec&lt;Port&gt;&gt;
+                get_ports_of(platform_id) -&gt; Arc&lt;Vec&lt;Port&gt;&gt;
+                get_location_region(...) -&gt; Region              # diagnostic spans
+
+    # structural / declaration checks over `items`
+    check_default_clause_placement / check_enum_partially_specified /
+    check_enum_payload_enumerants / check_generic_param_kinds /
+    check_ext_mod_generics / check_platform_outgoing_kinds:
+        get_parsing(...) -&gt; Arc&lt;Parsing&gt;
+    check_duplicate_enum_values / check_enum_unknown_width:
+        get_typedef(item.id) -&gt; Arc&lt;TypeDef&gt;                    # TypeDef
+    check_socket_connections(...):
+        get_element_analysis(...) -&gt; Arc&lt;ElementAnalysis&gt;
+        resolve_mono_socket(...):                               # helper in queries/check.rs
+            instantiation_target(...) -&gt; ...                    # helper in types/typedef.rs
+                get_type_index() -&gt; Arc&lt;TypeIndex&gt;              # instantiation_args
+    check_memory_images(...):
+        get_element_analysis(...) -&gt; Arc&lt;ElementAnalysis&gt;
+    check_memory_styles(...):
+        get_dependency_graph(item.id) -&gt; Arc&lt;DependencyGraph&gt;
+        get_element_analysis(...) -&gt; Arc&lt;ElementAnalysis&gt;
+
+    # dependson contract checks
+    for item in items where kind == ModDef:
+        dependson_analysis = get_dependson_analysis(item.id) -&gt; Arc&lt;DependsonAnalysis&gt;
+        diagnostics.extend(dependson_analysis.diagnostics())
+    check_socketdefs(db, items, ...):
+        get_parsing(...) -&gt; Arc&lt;Parsing&gt;
+
+    return Arc::new(diagnostics)</code></pre>
+
+<h2>Details</h2>
+<p>Three entries in the can-depend-on list are reached through this build function's own helpers rather than direct calls in <code>check_package</code> itself: <a href="location-region.html"><code>LocationRegion</code></a> (diagnostic spans inside the platform port-kind check), <a href="package-analysis.html"><code>PackageAnalysis</code></a> (qualified-reference checking), and <a href="type-index.html"><code>TypeIndex</code></a> (socket-connection checking resolves generic instantiation arguments through the shared <code>instantiation_target</code> helper in <code>virdant/src/types/typedef.rs</code>).</p>
+<p>Platform items are skipped by the driver and match checks: they are unvalidated data with no drivers and no match arms, and running module checks on them would falsely flag their <code>outgoing</code> ports as undriven. Terminator-style validation for <code>if</code>/<code>match</code> arms and <code>let</code> bodies runs <em>before</em> the driver checks so style-mismatch scopes are reported with their own diagnostic rather than as missing drivers. Clock checking runs after typechecking, since it assigns a clock domain to every component and subexpression.</p>
+
+<dl class="meta">
+<dt>Getter</dt><dd><code>get_check_package</code></dd>
+<dt>Build function</dt><dd><code>virdant/src/queries/check.rs</code></dd>
+<dt>Kind</dt><dd>derived</dd>
+</dl>
+
+<footer>Part of the <a href="index.html">Virdant Db query wiki</a>.</footer>
+</body>
+</html>

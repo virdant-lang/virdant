@@ -1,0 +1,77 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>TypeIndex — Virdant Db wiki</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<h1>TypeIndex <span class="qkind">derived</span></h1>
+<p class="summary">Walks every package's AST once and records the resolved type of every type-position node (declarations, ports, fields, type arguments, ascriptions) into a global <code>Location → Type</code> index.</p>
+
+<h2>Query key</h2>
+<p>This query takes no parameters — it is memoized globally.</p>
+
+<h2>Result type</h2>
+<p><code>Arc&lt;TypeIndex&gt;</code> — a global map from type-position AST locations to types. Its fields are private; semantically it holds:</p>
+<table>
+<tr><th>Component</th><th>Type</th><th>Description</th></tr>
+<tr><td><code>typs</code></td><td><code>IndexSet&lt;Type&gt;</code></td><td>Every distinct <code>Type</code> value seen, deduplicated; lookups go through <code>TypeId</code> handles.</td></tr>
+<tr><td><code>typ_at_location</code></td><td><code>IndexMap&lt;Location, TypeId&gt;</code></td><td>The type recorded for each type-position AST node.</td></tr>
+<tr><td><code>diagnostics</code></td><td><code>Vec&lt;Diagnostic&gt;</code></td><td>Resolution failures found while gathering: unresolved type names, wrong type-argument counts or kinds, misuse of <code>Bit</code>/<code>Clock</code>/<code>Reset</code>/<code>Word</code>, and cross-package <code>pub</code> violations.</td></tr>
+</table>
+<p>Public accessors: <code>typs()</code> (all types), <code>type_at(location)</code> / <code>type_id_at(location)</code> (per-node lookup, used by <a href="type-at.html"><code>TypeAt</code></a>), and <code>diagnostics()</code>.</p>
+
+<h2>Can depend on</h2>
+<ul class="dep-list">
+<li><a href="location-region.html"><code>LocationRegion</code></a></li><li><a href="packages.html"><code>Packages</code></a></li><li><a href="parsing.html"><code>Parsing</code></a></li><li><a href="symbol-table.html"><code>SymbolTable</code></a></li></ul>
+
+<h2>Depended on by</h2>
+<ul class="dep-list">
+<li><a href="check-package.html"><code>CheckPackage</code></a></li><li><a href="cross-package-checks.html"><code>CrossPackageChecks</code></a></li><li><a href="ctor-signature.html"><code>CtorSignature</code></a></li><li><a href="elaboration.html"><code>Elaboration</code></a></li><li><a href="element-analysis.html"><code>ElementAnalysis</code></a></li><li><a href="match-coverage.html"><code>MatchCoverage</code></a></li><li><a href="missing-match-cases.html"><code>MissingMatchCases</code></a></li><li><a href="type-at.html"><code>TypeAt</code></a></li><li><a href="type-check.html"><code>TypeCheck</code></a></li><li><a href="typing.html"><code>Typing</code></a></li></ul>
+<h2>Summary</h2>
+<p>The type index is the resolution pass for type <em>syntax</em>: it turns every written type expression (<code>Bit</code>, <code>Word[8]</code>, <code>Pipe[Word[8]]</code>, generic parameter references) into a <code>Type</code> value and remembers it by node location. All later type machinery — <a href="type-at.html"><code>TypeAt</code></a>, constructor signatures, struct fields, the typing passes — reads types from this pre-built index instead of re-resolving names. Because it is built from raw AST walks rather than from symbol lookups by the typing engine, it never re-runs type inference. The generic-parameter scopes of each item are tracked during the walk, so a bare <code>T</code> inside a generic def resolves to <code>Type::Param</code> rather than an item lookup.</p>
+
+<h2>Pseudocode</h2>
+<pre><code>build_type_index(db) -&gt; Arc&lt;TypeIndex&gt;:
+    type_index = empty TypeIndex
+    symboltable = get_symboltable() -&gt; SymbolTable
+    packages = get_packages() -&gt; PackageTable
+    for package in packages.ids():
+        parsing = get_parsing(package) -&gt; Parsing
+        gather_type_roots(parsing.root(), scope_params = []):
+            for Type node (depth-first, arguments processed before their parent):
+                name = "pkg::Name" or "Name" from the Ofness child
+                if name matches an in-scope generic parameter:
+                    reject type arguments on it; insert(location, Type::Param(index))
+                    continue
+                symbol = symboltable.resolve_item(name, package)
+                    else report UnresolvedType and continue
+                check_item_reference(symbol):   # cross-package `pub` check
+                    parsing = get_parsing(symbol.location().package()) -&gt; Parsing
+                        # read the def's node to test whether it is `pub`
+                    packages = get_packages() -&gt; PackageTable
+                    on violation: get_location_region(symbol.location()) -&gt; Region
+                        # second diagnostic points at the definition site
+                match resolved builtin:
+                    Bit | Clock | Reset: insert(location, Type::Bit|Clock|Reset), no args allowed
+                    Word:                 insert(location, Type::Word(width)) with exactly one Nat arg
+                    user-defined type:
+                        params = params_of_item(symbol)   # reads the Generics declaration:
+                            parsing = get_parsing(symbol.location().package()) -&gt; Parsing
+                        check argument count and kinds
+                        insert(location, Type::Usual(symbol.id, args))
+    return Arc::new(type_index)</code></pre>
+
+<h2>Details</h2>
+<p>Argument types of a generic instantiation are resolved <em>before</em> the enclosing type node, so a nested failed argument never panics: the parent simply finds no entry for it and stops, with the diagnostic already reported at the argument. Generic parameter references shadow items of the same name and take no arguments. When a parameter reference incorrectly carries arguments, a diagnostic is reported and no type is inserted.</p>
+
+<dl class="meta">
+<dt>Getter</dt><dd><code>get_type_index</code></dd>
+<dt>Build function</dt><dd><code>virdant/src/types/typedef.rs</code></dd>
+<dt>Kind</dt><dd>derived</dd>
+</dl>
+
+<footer>Part of the <a href="index.html">Virdant Db query wiki</a>.</footer>
+</body>
+</html>

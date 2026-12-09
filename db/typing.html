@@ -1,0 +1,93 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Typing — Virdant Db wiki</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<h1>Typing <span class="qkind">derived</span></h1>
+<p class="summary">Runs the type-checking and type-inference engine for one expression root, producing every AST node's type annotation, all type diagnostics, name-resolution tags, and reference-use locations.</p>
+
+<h2>Query key</h2>
+<p><code>exprroot: ExprRoot</code> — one memoized instance per expression root (driver RHS, guard, initial statement, ...), found via <a href="expr-roots.html"><code>ExprRoots</code></a>.</p>
+
+<h2>Result type</h2>
+<p><code>Arc&lt;Typing&gt;</code> — the result record of one typing pass:</p>
+<table>
+<tr><th>Field</th><th>Type</th><th>Description</th></tr>
+<tr><td><code>item</code></td><td><code>Symbol</code></td><td>The item (usually a mod def) containing the expression root.</td></tr>
+<tr><td><code>exprroot</code></td><td><code>ExprRoot</code></td><td>The root expression this pass annotated.</td></tr>
+<tr><td><code>typs</code></td><td><code>IndexMap&lt;AstNodeId, Type&gt;</code></td><td>Type annotation for every annotated AST node of the root expression.</td></tr>
+<tr><td><code>let_attempts</code></td><td><code>IndexMap&lt;AstNodeId, Option&lt;Type&gt;&gt;</code></td><td>Cache of let-binding beta-reduction checks within this pass: the RHS of a <code>let</code> binding is checked at most once — its first use checks it, later uses reuse the recorded result.</td></tr>
+<tr><td><code>diagnostics</code></td><td><code>Vec&lt;Diagnostic&gt;</code></td><td>Wrong-type mismatches, unknown references, cant-infer and missing-annotation errors found while checking the root.</td></tr>
+<tr><td><code>use_locations</code></td><td><code>IndexMap&lt;BString, Vec&lt;Location&gt;&gt;</code></td><td>Where each component path is referenced, for the unused-source-signal analysis (consumed by <code>TypeCheck</code>).</td></tr>
+<tr><td><code>tags</code></td><td><code>IndexMap&lt;Location, Tag&gt;</code></td><td>Resolution tags per node: which symbol, primitive, or referent an expression resolved to.</td></tr>
+</table>
+
+<h2>Can depend on</h2>
+<ul class="dep-list">
+<li><a href="ctor-signature.html"><code>CtorSignature</code></a></li><li><a href="element-analysis.html"><code>ElementAnalysis</code></a></li><li><a href="expected-type.html"><code>ExpectedType</code></a></li><li><a href="packages.html"><code>Packages</code></a></li><li><a href="parsing.html"><code>Parsing</code></a></li><li><a href="struct-fields.html"><code>StructFields</code></a></li><li><a href="symbol-table.html"><code>SymbolTable</code></a></li><li><a href="type-index.html"><code>TypeIndex</code></a></li><li><a href="typedef.html"><code>TypeDef</code></a></li><li><a href="typeof.html"><code>Typeof</code></a></li><li><a href="typing-context.html"><code>TypingContext</code></a></li></ul>
+
+<h2>Depended on by</h2>
+<ul class="dep-list">
+<li><a href="type-check.html"><code>TypeCheck</code></a></li><li><a href="typeof.html"><code>Typeof</code></a></li></ul>
+
+<h2>Summary</h2>
+<p>This is the heart of Virdant's type system: for one expression root it resolves every name against the item's <a href="typing-context.html"><code>TypingContext</code></a>, and either checks the expression against the type demanded by <a href="expected-type.html"><code>ExpectedType</code></a> (bidirectional checking) or infers it from the bottom up when no expected type exists. The check and infer rules use the <a href="typedef.html"><code>TypeDef</code></a> catalogue, <a href="struct-fields.html"><code>StructFields</code></a>, and <a href="ctor-signature.html"><code>CtorSignature</code></a> to look through structs, unions, and enums, and call back into <a href="typeof.html"><code>Typeof</code></a> for subexpressions whose type was settled elsewhere. Statement-<code>match</code> arm patterns extend the context with their bound variables, typed from the match subject via <a href="typeof.html"><code>Typeof</code></a>. When the expected type is missing because the driver target was already diagnosed as unresolvable, validation is skipped so cascading "Missing annotation" noise is suppressed; otherwise a validation sweep guarantees that a clean check annotates every expression.</p>
+
+<h2>Pseudocode</h2>
+<pre><code>build_typing(db, expr_root) -&gt; Arc&lt;Typing&gt;:
+    parsing = get_parsing(expr_root.location().package()) -&gt; Parsing
+    # walk up the AST to the containing item node, take its name
+    symboltable = get_symboltable() -&gt; SymbolTable
+    item = symboltable.resolve_item_in_package(item_name, package)
+    context = get_typing_context(item.id()) -&gt; TypingContext
+    context = extend_context_for_enclosing_stmt_matches(...):
+        for each enclosing statement-match arm with a pattern:
+            subject_typ = get_typeof(subject.location()) -&gt; Result&lt;Type, [Diagnostic]&gt;
+            sig = get_ctor_signature(ctor_symbol.id()) -&gt; Signature
+                # PatCtor: substitute the subject's type args into the
+                # ctor's parameter types, then recurse per payload
+            context.push(binding name -&gt; Local(location), param type)
+    expected_typ = get_expected_type(expr_root) -&gt; Option&lt;Type&gt;
+    # determine skip_validate: when the root feeds a driver whose LHS
+    # component does not exist or has an unresolved type (already
+    # diagnosed), skip the validation sweep:
+    element_analysis = get_element_analysis(item.id()) -&gt; ElementAnalysis
+    typing = Typing { item, expr_root, typs = {}, diagnostics = [], ... }
+    if let Some(expected_typ):
+        typing.check(context, node, expected_typ)
+            # bidirectional check rules; during check/infer the rules call:
+            symboltable = get_symboltable() -&gt; SymbolTable
+            packages = get_packages() -&gt; PackageTable
+                # resolving the builtin `Valid` for trycast; diagnostic
+                # rendering also reads SymbolTable/Packages via the Db
+            struct_fields = get_struct_fields(typedef_id) -&gt; [StructField]
+            sig = get_ctor_signature(ctor_symbol.id()) -&gt; Signature
+            elem_typedef = get_typedef(elem_sym) -&gt; TypeDef
+            element_analysis = get_element_analysis(item.id()) -&gt; ElementAnalysis
+            typeof = get_typeof(location) -&gt; Result&lt;Type, [Diagnostic]&gt;
+            annotate(typs, node, type); tag(location, Tag)
+    else:
+        typing.infer(context, node)   # same rule set, infers from the bottom up
+            # infer also reads (helper in types/typing/infer.rs):
+            get_type_index() -&gt; Arc&lt;TypeIndex&gt;   # resolving generic instantiations
+    if !skip_validate:
+        typing.validate(item.id())    # every expression in the root must be
+            # annotated on a clean check; reads:
+            element_analysis = get_element_analysis(item.id()) -&gt; ElementAnalysis
+    return Arc::new(typing)</code></pre>
+
+<h2>Details</h2>
+<p>The distinction between the two modes: with an expected type, checking is goal-directed and every construct rule verifies against the goal; without one, inference still runs so that unknown components and similar errors are caught even when the expression's own type cannot be constrained. <code>use_locations</code> and <code>tags</code> are the bridge to later passes: <code>TypeCheck</code> reads <code>use_locations</code> to report unused sources and reads-from-sink, while symbol-reference tooling reads <code>tags</code>.</p>
+
+<dl class="meta">
+<dt>Getter</dt><dd><code>get_typing</code></dd>
+<dt>Build function</dt><dd><code>virdant/src/types/typing.rs</code></dd>
+<dt>Kind</dt><dd>derived</dd>
+</dl>
+
+<footer>Part of the <a href="index.html">Virdant Db query wiki</a>.</footer>
+</body>
+</html>

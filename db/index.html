@@ -1,0 +1,93 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Virdant Db query wiki</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<h1>Db query wiki</h1>
+<p>The 40 memoized queries of the Virdant compiler&#8217;s <code>Db</code> (see <code>virdant/src/db.rs</code>). Two of them — <a href="packages.html"><code>Packages</code></a> and <a href="source.html"><code>Source</code></a> — are inputs set from outside; every other query is derived by a build function that may call other queries, whose results are memoized and reused. Each query page lists its key, result type, direct dependencies, and reverse dependencies.</p>
+<h2>Inputs</h2>
+<table>
+<thead>
+<tr><th>Name</th><th>Key</th><th>Result</th><th>Summary</th></tr>
+</thead>
+<tbody>
+<tr><td><a href="packages.html"><code>Packages</code></a></td><td><code>(none)</code></td><td><code>Arc&lt;PackageTable&gt;</code></td><td>The set of packages in the compilation, mapping <code>PackageId</code>s to package names, set directly by the tools rather than computed.</td></tr>
+<tr><td><a href="source.html"><code>Source</code></a></td><td><code>package: PackageId</code></td><td><code>Source</code></td><td>The raw text of one package's source file, set directly by the tools rather than computed.</td></tr>
+</tbody>
+</table>
+<h2>Parsing &amp; syntax</h2>
+<table>
+<thead>
+<tr><th>Name</th><th>Key</th><th>Result</th><th>Summary</th></tr>
+</thead>
+<tbody>
+<tr><td><a href="parsing.html"><code>Parsing</code></a></td><td><code>package: PackageId</code></td><td><code>Arc&lt;Parsing&gt;</code></td><td>Tokenizes and parses one package's source text once, caching the resulting arena-style AST together with all parse diagnostics.</td></tr>
+<tr><td><a href="syntax-errors.html"><code>SyntaxErrors</code></a></td><td><code>(none)</code></td><td><code>Arc&lt;Vec&lt;Diagnostic&gt;&gt;</code></td><td>Collects every package's parse diagnostics into one flat list, so callers can report syntax problems without walking packages themselves.</td></tr>
+<tr><td><a href="location-region.html"><code>LocationRegion</code></a></td><td><code>location: Location</code></td><td><code>Region</code></td><td>Maps an AST-node <code>Location</code> to the source <code>Region</code> (package plus line-column span) of that node.</td></tr>
+<tr><td><a href="symbol-table.html"><code>SymbolTable</code></a></td><td><code>(none)</code></td><td><code>Arc&lt;SymbolTable&gt;</code></td><td>Walks every package's AST to build the global table of named declarations — modules, structs, enums, sockets, platforms, components, and fields — keyed by fully-qualified name and indexed by dense <code>SymbolId</code>s.</td></tr>
+<tr><td><a href="symbol-location.html"><code>SymbolLocation</code></a></td><td><code>symbol_id: SymbolId</code></td><td><code>Location</code></td><td>Returns the AST-node <code>Location</code> where a symbol was declared.</td></tr>
+</tbody>
+</table>
+<h2>Analyses</h2>
+<table>
+<thead>
+<tr><th>Name</th><th>Key</th><th>Result</th><th>Summary</th></tr>
+</thead>
+<tbody>
+<tr><td><a href="package-analysis.html"><code>PackageAnalysis</code></a></td><td><code>package: PackageId</code></td><td><code>Arc&lt;PackageAnalysis&gt;</code></td><td>Scans one package's AST for its imports and top-level item names, validating imports and seeding the builtin import.</td></tr>
+<tr><td><a href="element-analysis.html"><code>ElementAnalysis</code></a></td><td><code>symbol_id: SymbolId</code></td><td><code>Arc&lt;ElementAnalysis&gt;</code></td><td>Flattens one item (typically a moddef) into a tree of named elements — components, submodules, and sockets — resolving their types, clock classes, platform, and name references.</td></tr>
+<tr><td><a href="driver-analysis.html"><code>DriverAnalysis</code></a></td><td><code>symbol_id: SymbolId</code></td><td><code>Arc&lt;DriverAnalysis&gt;</code></td><td>Extracts every driver assigned to each component of a module — simple expressions, memory writes, bidirectional <code>:=:</code> links, <code>when</code> conditionals, and <code>match</code> drivers — recording each driver's type and location, the targets of <code>initial</code> statements, and driver-placement diagnostics.</td></tr>
+<tr><td><a href="dependency-graph.html"><code>DependencyGraph</code></a></td><td><code>symbol_id: SymbolId</code></td><td><code>Arc&lt;DependencyGraph&gt;</code></td><td>Builds a directed graph over a module's components whose edges record, for every component, which other components it depends on and whether each dependency is combinational or sequential.</td></tr>
+<tr><td><a href="dependson-analysis.html"><code>DependsonAnalysis</code></a></td><td><code>symbol_id: SymbolId</code></td><td><code>Arc&lt;DependsonAnalysis&gt;</code></td><td>Verifies each module's declared combinational-dependency contract: it collects the module's <code>dependson</code> declarations (on ports, socketdef channels, and socket-instance <code>where</code> clauses), imports its children's declarations, and checks every driven outgoing port and channel for exhaustiveness and unused entries.</td></tr>
+<tr><td><a href="clock-check.html"><code>ClockCheck</code></a></td><td><code>symbol_id: SymbolId</code></td><td><code>Arc&lt;Clocking&gt;</code></td><td>Runs the clock-domain engine for a single module, producing the <code>Clocking</code> that assigns a clock <code>Domain</code> to every component and every checked subexpression and collects the clock-rule diagnostics.</td></tr>
+<tr><td><a href="elaboration.html"><code>Elaboration</code></a></td><td><code>top: SymbolId</code></td><td><code>Arc&lt;Elaboration&gt;</code></td><td>Produces the flat, signal-level view of a module hierarchy: every component of the top module and of all inlined submodule and socket instances, each with its fully-qualified path, type, driver, and optional alias/clock references, indexed by dense <code>SignalId</code>s.</td></tr>
+<tr><td><a href="ports-of.html"><code>PortsOf</code></a></td><td><code>symbol_id: SymbolId</code></td><td><code>Arc&lt;Vec&lt;Port&gt;&gt;</code></td><td>Lists the external ports of a module or platform: each port's path, direction, and type, derived from the item's <code>ElementAnalysis</code>.</td></tr>
+<tr><td><a href="platform-for.html"><code>PlatformFor</code></a></td><td><code>symbol_id: SymbolId</code></td><td><code>Result&lt;Option&lt;SymbolId&gt;, Diagnostic&gt;</code></td><td>Resolves a module's <code>for</code> clause to the platform item's symbol — or reports why it could not be resolved.</td></tr>
+<tr><td><a href="required-ports.html"><code>RequiredPorts</code></a></td><td><code>symbol_id: SymbolId</code></td><td><code>Arc&lt;PortRequirement&gt;</code></td><td>Computes the platform-port obligation of one module: which platform its <code>for</code> clause resolved to, and which of that platform's ports the module must still declare itself.</td></tr>
+<tr><td><a href="struct-fields.html"><code>StructFields</code></a></td><td><code>symbol_id: SymbolId</code></td><td><code>Vec&lt;StructField&gt;</code></td><td>Lists the fields of a struct definition, each with its symbol, name, and resolved type.</td></tr>
+<tr><td><a href="symbol-references.html"><code>SymbolReferences</code></a></td><td><code>symbol_id: SymbolId</code></td><td><code>Arc&lt;Vec&lt;SymbolReferenceEntry&gt;&gt;</code></td><td>Finds every reference to a resolved symbol — built on <a href="symbol-table.html"><code>SymbolTable</code></a> resolution and <a href="element-analysis.html"><code>ElementAnalysis</code></a> rather than raw name matching.</td></tr>
+</tbody>
+</table>
+<h2>Types</h2>
+<table>
+<thead>
+<tr><th>Name</th><th>Key</th><th>Result</th><th>Summary</th></tr>
+</thead>
+<tbody>
+<tr><td><a href="typedefs.html"><code>TypeDefs</code></a></td><td><code>(none)</code></td><td><code>Arc&lt;Vec&lt;TypeDef&gt;&gt;</code></td><td>Collects every type definition in the project — unions, structs, enums, and builtins — into a single list of <a href="typedef.html"><code>TypeDef</code></a> entries.</td></tr>
+<tr><td><a href="typedef.html"><code>TypeDef</code></a></td><td><code>symbol_id: SymbolId</code></td><td><code>Arc&lt;TypeDef&gt;</code></td><td>Returns the <a href="typedef.html"><code>TypeDef</code></a> description of one type-definition item — its kind, declared generic parameters, and (for enums) width and evaluated enumerant values.</td></tr>
+<tr><td><a href="type-index.html"><code>TypeIndex</code></a></td><td><code>(none)</code></td><td><code>Arc&lt;TypeIndex&gt;</code></td><td>Walks every package's AST once and records the resolved type of every type-position node (declarations, ports, fields, type arguments, ascriptions) into a global <code>Location → Type</code> index.</td></tr>
+<tr><td><a href="type-at.html"><code>TypeAt</code></a></td><td><code>location: Location</code></td><td><code>Option&lt;Type&gt;</code></td><td>Looks up the type of one type-position AST node in the pre-built <a href="type-index.html"><code>TypeIndex</code></a>.</td></tr>
+<tr><td><a href="expected-type.html"><code>ExpectedType</code></a></td><td><code>exprroot: ExprRoot</code></td><td><code>Option&lt;Type&gt;</code></td><td>Computes the type an expression root's expression must have, derived from its parent node — the driven component for drivers, <code>Clock</code> for <code>on</code> clauses, <code>Bit</code> for <code>if</code> guards, and so on.</td></tr>
+<tr><td><a href="expr-roots.html"><code>ExprRoots</code></a></td><td><code>symbol_id: SymbolId</code></td><td><code>Arc&lt;Vec&lt;ExprRoot&gt;&gt;</code></td><td>Lists the locations of an item's expression roots — the top-level expressions (drivers, guards, initial statements) that each get their own memoized <a href="typing.html"><code>Typing</code></a> pass.</td></tr>
+<tr><td><a href="exprroot-for.html"><code>ExprRootFor</code></a></td><td><code>location: Location</code></td><td><code>ExprRoot</code></td><td>Finds the nearest expression root enclosing a location — the entry point of the <a href="typing.html"><code>Typing</code></a> pass that will annotate the expression at that location.</td></tr>
+<tr><td><a href="ctor-signature.html"><code>CtorSignature</code></a></td><td><code>ctor_symbol_id: SymbolId</code></td><td><code>Arc&lt;Signature&gt;</code></td><td>Returns a constructor's signature — the named parameter types and the owning type it constructs — read straight from its AST node and the <a href="type-index.html"><code>TypeIndex</code></a>.</td></tr>
+<tr><td><a href="typing-context.html"><code>TypingContext</code></a></td><td><code>symbol_id: SymbolId</code></td><td><code>TypingContext</code></td><td>Builds an item's name-binding environment — mapping each component's path to its element and type — as the starting scope for the item's <a href="typing.html"><code>Typing</code></a> passes.</td></tr>
+<tr><td><a href="typing.html"><code>Typing</code></a></td><td><code>exprroot: ExprRoot</code></td><td><code>Arc&lt;Typing&gt;</code></td><td>Runs the type-checking and type-inference engine for one expression root, producing every AST node's type annotation, all type diagnostics, name-resolution tags, and reference-use locations.</td></tr>
+<tr><td><a href="typeof.html"><code>Typeof</code></a></td><td><code>location: Location</code></td><td><code>Result&lt;Type, Vec&lt;Diagnostic&gt;&gt;</code></td><td>Returns the type of the expression at a location, by running (or reusing) the <a href="typing.html"><code>Typing</code></a> pass of its enclosing expression root and looking the node up in its annotations.</td></tr>
+</tbody>
+</table>
+<h2>Checks</h2>
+<table>
+<thead>
+<tr><th>Name</th><th>Key</th><th>Result</th><th>Summary</th></tr>
+</thead>
+<tbody>
+<tr><td><a href="check-drivers.html"><code>CheckDrivers</code></a></td><td><code>symbol_id: SymbolId</code></td><td><code>Arc&lt;Vec&lt;Diagnostic&gt;&gt;</code></td><td>Validates all driver-related rules for one module: driver types match component kinds, non-sinkable components get no drivers, and sink-capable components get exactly one.</td></tr>
+<tr><td><a href="check-initial.html"><code>CheckInitial</code></a></td><td><code>symbol_id: SymbolId</code></td><td><code>Arc&lt;Vec&lt;Diagnostic&gt;&gt;</code></td><td>Validates the <code>initial</code> statements of one module: targets must be registers, values must be constant clock-domain expressions, and each register may carry at most one <code>initial</code>.</td></tr>
+<tr><td><a href="check.html"><code>Check</code></a></td><td><code>(none)</code></td><td><code>Arc&lt;Vec&lt;Diagnostic&gt;&gt;</code></td><td>Computes the whole-project diagnostic set: every package's <code>CheckPackage</code> plus the cross-package checks, deduplicated and sorted by source region.</td></tr>
+<tr><td><a href="check-package.html"><code>CheckPackage</code></a></td><td><code>package: PackageId</code></td><td><code>Arc&lt;Vec&lt;Diagnostic&gt;&gt;</code></td><td>Runs every check attributable to one package: its syntax errors and package-level checks, plus all per-item checks of its items (drivers, initials, match coverage, typecheck, clocks, dependson contracts, ...).</td></tr>
+<tr><td><a href="cross-package-checks.html"><code>CrossPackageChecks</code></a></td><td><code>(none)</code></td><td><code>Arc&lt;Vec&lt;Diagnostic&gt;&gt;</code></td><td>Runs the checks that cannot be attributed to a single package: global symbol-table and type-index diagnostics, pub-visibility checks, module-instantiation cycles, <code>@noinitial</code> platform enforcement, and combinational-cycle checking.</td></tr>
+<tr><td><a href="combinational-cycle-check.html"><code>CombinationalCycleCheck</code></a></td><td><code>(none)</code></td><td><code>Arc&lt;Vec&lt;Diagnostic&gt;&gt;</code></td><td>Detects combinational loops by checking every module's <em>potentiality graph</em> — its actual combinational edges plus every declared dependency edge, local and imported.</td></tr>
+<tr><td><a href="match-coverage.html"><code>MatchCoverage</code></a></td><td><code>symbol_id: SymbolId</code></td><td><code>Arc&lt;Vec&lt;Diagnostic&gt;&gt;</code></td><td>Checks every <code>match</code> node in one item for exhaustiveness and arm reachability, reporting non-exhaustive, redundant, or misplaced arms as diagnostics.</td></tr>
+<tr><td><a href="missing-match-cases.html"><code>MissingMatchCases</code></a></td><td><code>location: Location</code></td><td><code>Arc&lt;Vec&lt;MissingCase&gt;&gt;</code></td><td>Returns the missing cases of the <code>match</code> node at a given location as structured data — the payload behind the <code>vir ls</code> "Add missing match cases" quickfix.</td></tr>
+<tr><td><a href="type-check.html"><code>TypeCheck</code></a></td><td><code>symbol_id: SymbolId</code></td><td><code>Arc&lt;Vec&lt;Diagnostic&gt;&gt;</code></td><td>Type-checks one item by type-checking each of its expression roots and then enforcing the item-level usage rules: unused sources, reads from sinks, bogus <code>unused</code> marks, and bidirectional-driver shape.</td></tr>
+<tr><td><a href="diagnostics-for.html"><code>DiagnosticsFor</code></a></td><td><code>package: PackageId</code></td><td><code>Arc&lt;Vec&lt;Diagnostic&gt;&gt;</code></td><td>Returns one package's diagnostics — every diagnostic <a href="check.html"><code>Check</code></a> would report whose region is anchored in that package — without materializing the whole project's set.</td></tr>
+</tbody>
+</table>
+<footer>Part of the <a href="index.html">Virdant Db query wiki</a>.</footer>
+</body>
+</html>

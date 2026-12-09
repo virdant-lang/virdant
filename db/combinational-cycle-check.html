@@ -1,0 +1,70 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>CombinationalCycleCheck — Virdant Db wiki</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<h1>CombinationalCycleCheck <span class="qkind">derived</span></h1>
+<p class="summary">Detects combinational loops by checking every module's <em>potentiality graph</em> — its actual combinational edges plus every declared dependency edge, local and imported.</p>
+
+<h2>Query key</h2>
+<p>This query takes no parameters — it is memoized globally.</p>
+
+<h2>Result type</h2>
+<p><code>Arc&lt;Vec&lt;Diagnostic&gt;&gt;</code> — one diagnostic per detected cycle, anchored at the driver statements (<code>CombinationalLoop</code>) or at the closing component's declared name (<code>DependsonCycle</code>), each carrying the full component list of the cycle.</p>
+
+<h2>Can depend on</h2>
+<ul class="dep-list">
+<li><a href="dependency-graph.html"><code>DependencyGraph</code></a></li><li><a href="dependson-analysis.html"><code>DependsonAnalysis</code></a></li><li><a href="element-analysis.html"><code>ElementAnalysis</code></a></li><li><a href="location-region.html"><code>LocationRegion</code></a></li><li><a href="parsing.html"><code>Parsing</code></a></li><li><a href="symbol-location.html"><code>SymbolLocation</code></a></li><li><a href="symbol-table.html"><code>SymbolTable</code></a></li></ul>
+
+<h2>Depended on by</h2>
+<ul class="dep-list">
+<li><a href="cross-package-checks.html"><code>CrossPackageChecks</code></a></li>
+</ul>
+
+<h2>Summary</h2>
+<p>For each moddef in the project, the build assembles its potentiality graph: the module's own driver-derived combinational edges (<a href="dependency-graph.html"><code>DependencyGraph</code></a>, including socket-link edges from <code>:=:</code>), its local declared edges (<code>dependson</code> lists, socket obligations, <code>where</code> clauses — from <a href="dependson-analysis.html"><code>DependsonAnalysis</code></a>), and the declared edges of each immediate submodule instance, prefixed with the instance name. The parent never looks inside a child: the child's declarations are its boundary contract. Sequential (<code>reg</code>) edges are never traversed — a clock edge breaks potentiality. A cycle is an error regardless of whether the actual comb path exists today, because <code>dependson</code> declares <em>potential</em>, and a designer must be free to make any declared dependency actual without breaking clients. Each loop is reported once, at the module whose local edge closes the cycle. Consumed by <a href="cross-package-checks.html"><code>CrossPackageChecks</code></a>.</p>
+
+<h2>Pseudocode</h2>
+<pre><code>build_combinational_cycle_check(db) -&gt; Arc&lt;Vec&lt;Diagnostic&gt;&gt;:
+    symboltable = get_symboltable() -&gt; Arc&lt;SymbolTable&gt;
+    for moddef in symboltable.items() where kind == ModDef:
+        graph = build_potentiality(db, moddef):
+            get_dependency_graph(moddef) -&gt; Arc&lt;DependencyGraph&gt;
+            get_element_analysis(moddef) -&gt; Arc&lt;ElementAnalysis&gt;
+            get_dependson_analysis(moddef) -&gt; Arc&lt;DependsonAnalysis&gt;
+            # local actual edges from dep_graph.edges() (Combinational only)
+            # local declared edges from dependson_analysis
+            #   declared_edges() / socket_edges() / where_edges()
+            # imported declared edges from dependson_analysis.imported_edges()
+        check_module(db, moddef, graph):
+            for local edge (u, v) where v can reach u:
+                if every edge of the cycle is actual (driver-derived):
+                    for each driver site in the cycle:
+                        region = get_location_region(site) -&gt; Region
+                        emit CombinationalLoop
+                else:
+                    component_region(db, moddef, u):
+                        get_element_analysis(moddef) -&gt; Arc&lt;ElementAnalysis&gt;
+                        get_location_region(...) -&gt; Region
+                        # fallback when the path does not resolve:
+                        moddef_region(db, moddef):
+                            get_parsing(location.package) -&gt; Arc&lt;Parsing&gt;
+                            get_symbol_location(moddef) -&gt; Location
+                    emit DependsonCycle
+                # one cycle per module; report and move on</code></pre>
+
+<h2>Details</h2>
+<p>A cycle is "created" by the module that uses at least one <em>local</em> edge: a cycle living entirely inside a submodule is reported there, and a cycle spanning a parent and its children is reported at the parent (the only module that sees all of its edges). Self-loops are kept — a driver whose target appears in its own RHS or an enclosing guard is a genuine one-component combinational loop. When every edge of a cycle is driver-derived, one diagnostic per offending driver statement is emitted (each underlined at its own site); otherwise a single <code>DependsonCycle</code> diagnostic anchors at the closing component's declared name, falling back to the ModDef node. Module order does not affect correctness because each module's potentiality graph is self-contained.</p>
+
+<dl class="meta">
+<dt>Getter</dt><dd><code>get_combinational_cycle_check</code></dd>
+<dt>Build function</dt><dd><code>virdant/src/queries/combinational_cycles.rs</code></dd>
+<dt>Kind</dt><dd>derived</dd>
+</dl>
+
+<footer>Part of the <a href="index.html">Virdant Db query wiki</a>.</footer>
+</body>
+</html>

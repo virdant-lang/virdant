@@ -1,0 +1,90 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>TypeCheck — Virdant Db wiki</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<h1>TypeCheck <span class="qkind">derived</span></h1>
+<p class="summary">Type-checks one item by type-checking each of its expression roots and then enforcing the item-level usage rules: unused sources, reads from sinks, bogus <code>unused</code> marks, and bidirectional-driver shape.</p>
+
+<h2>Query key</h2>
+<p><code>symbol_id: SymbolId</code> — the item being type-checked.</p>
+
+<h2>Result type</h2>
+<p><code>Arc&lt;Vec&lt;Diagnostic&gt;&gt;</code> — the item's type-level and usage-level diagnostics.</p>
+
+<h2>Can depend on</h2>
+<ul class="dep-list">
+<li><a href="element-analysis.html"><code>ElementAnalysis</code></a></li><li><a href="expr-roots.html"><code>ExprRoots</code></a></li><li><a href="location-region.html"><code>LocationRegion</code></a></li><li><a href="packages.html"><code>Packages</code></a></li><li><a href="parsing.html"><code>Parsing</code></a></li><li><a href="symbol-table.html"><code>SymbolTable</code></a></li><li><a href="type-index.html"><code>TypeIndex</code></a></li><li><a href="typing.html"><code>Typing</code></a></li></ul>
+
+<h2>Depended on by</h2>
+<ul class="dep-list">
+<li><a href="check-package.html"><code>CheckPackage</code></a></li>
+</ul>
+
+<h2>Summary</h2>
+<p>The per-expression typing work lives in <a href="typing.html"><code>Typing</code></a> (one memoized entry per expression root); this query is the item-level wrapper. It fetches the item's <a href="expr-roots.html"><code>ExprRoots</code></a>, forwards each <code>Typing</code>'s diagnostics, and accumulates the reference-use locations each typing recorded. It then applies the usage rules over the item's components (via <a href="element-analysis.html"><code>ElementAnalysis</code></a>): a source component that is never read emits <code>UnusedSource</code> (unless marked <code>unused</code> or synthetic), reading a sink emits <code>ReadFromSink</code>, a false <code>unused</code> mark emits <code>UnusedButUsed</code>, and <code>unused</code> on a sink or an <code>outgoing wire</code> emits <code>UnusedOnSink</code>/<code>UnusedOnOutgoingWire</code>. It also flags <code>ItNotInItBlock</code>/<code>NotIt</code>, redundant <code>unused</code> marks (<code>RedundantUnused</code>), and irrelevant driver blocks (<code>IrrelevantDriverBlock</code>). Called per item from <a href="check-package.html"><code>CheckPackage</code></a>.</p>
+
+<h2>Pseudocode</h2>
+<pre><code>typecheck(db, symbol_id) -&gt; Arc&lt;Vec&lt;Diagnostic&gt;&gt;:
+    symboltable = get_symboltable() -&gt; Arc&lt;SymbolTable&gt;
+    exprroots = get_exprroots(symbol_id) -&gt; Arc&lt;Vec&lt;ExprRoot&gt;&gt;
+    symbol = symboltable.symbol(symbol_id)
+    parsing = get_parsing(symbol.package) -&gt; Arc&lt;Parsing&gt;
+    item_node = parsing.ast_node(symbol.location().ast_node_id)
+    if item_node is a ModDef:
+        element_analysis = get_element_analysis(symbol_id) -&gt; Arc&lt;ElementAnalysis&gt;
+
+    if not item_node.contains_errors():
+        typecheck_item(db, exprroots):
+            for exprroot in exprroots:
+                typing = get_typing(exprroot) -&gt; Arc&lt;Typing&gt;     # Typing
+                diagnostics.extend(typing.diagnostics())
+                record typing.reference_use_locations()
+        collect_unused(...)          # pure AST walk; no queries
+        if moddef:
+            collect_bidirectional_drivers(...):
+                resolve_mono_socket(...)                        # helper in queries/check.rs
+                    instantiation_target(...) -&gt; ...            # helper in types/typedef.rs
+                        get_packages() -&gt; Arc&lt;PackageTable&gt;
+                        get_type_index() -&gt; Arc&lt;TypeIndex&gt;
+                        get_parsing(...) -&gt; Arc&lt;Parsing&gt;
+                        get_symboltable() -&gt; Arc&lt;SymbolTable&gt;
+                    render_mono_item_in_package(...):           # diagnostic text
+                        get_symboltable() -&gt; Arc&lt;SymbolTable&gt;
+                        get_packages() -&gt; Arc&lt;PackageTable&gt;
+            collect_irrelevant_driver_blocks(...)  # no queries
+
+    if item_node is a non-ext ModDef:
+        for component in element_analysis.components():
+            if path is marked unused:
+                if component is a sink: emit UnusedOnSink (per mark)
+                elif outgoing wire: emit UnusedOnOutgoingWire
+                elif path has use locations (or is the implicit clock of a
+                     reg omitting its `on` clause): emit UnusedButUsed
+            if component.can_source() and never read and not marked unused
+               and not synthetic and its type resolved:
+                region = component.name_region()
+                         or get_location_region(component.location) -&gt; Region
+                emit UnusedSource
+            elif component is a sink with use locations:
+                for each use location:
+                    region = get_location_region(use_location) -&gt; Region
+                    emit ReadFromSink
+
+    return Arc::new(diagnostics)</code></pre>
+
+<h2>Details</h2>
+<p>When the module declares exactly one Clock-typed component, regs may omit their <code>on</code> clause and are implicitly clocked by it; that implicit use is not written as an expression, so the implicit clock is exempt from the unused-signal warning as long as some reg/outgoing reg/memory actually omits its <code>on</code> clause. A component whose type failed to resolve is already diagnosed and is not pile-on warned. If the item's AST contains syntax errors, the typing/usage walks are skipped entirely.</p>
+
+<dl class="meta">
+<dt>Getter</dt><dd><code>typecheck</code></dd>
+<dt>Build function</dt><dd><code>virdant/src/types/typing.rs</code></dd>
+<dt>Kind</dt><dd>derived</dd>
+</dl>
+
+<footer>Part of the <a href="index.html">Virdant Db query wiki</a>.</footer>
+</body>
+</html>

@@ -1,0 +1,79 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>DependsonAnalysis — Virdant Db wiki</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<h1>DependsonAnalysis <span class="qkind">derived</span></h1>
+<p class="summary">Verifies each module's declared combinational-dependency contract: it collects the module's <code>dependson</code> declarations (on ports, socketdef channels, and socket-instance <code>where</code> clauses), imports its children's declarations, and checks every driven outgoing port and channel for exhaustiveness and unused entries.</p>
+
+<h2>Query key</h2>
+<p><code>symbol_id: SymbolId</code> — the symbol of the moddef whose contract is analyzed. Non-moddef symbols yield an empty analysis.</p>
+
+<h2>Result type</h2>
+<p><code>Arc&lt;crate::queries::dependson::DependsonAnalysis&gt;</code> (<code>virdant/src/queries/dependson.rs</code>).</p>
+<table>
+<tr><th>Field</th><th>Type</th><th>Description</th></tr>
+<tr><td><code>moddef</code></td><td><code>SymbolId</code></td><td>The analyzed module.</td></tr>
+<tr><td><code>declared_edges</code></td><td><code>Vec&lt;(BString, BString)&gt;</code></td><td>Validated edges from the module's own <code>dependson</code> lists on <code>outgoing</code>/<code>outgoing wire</code> components: <code>(source path, dependee path)</code>, both module-local.</td></tr>
+<tr><td><code>socket_edges</code></td><td><code>Vec&lt;(BString, BString)&gt;</code></td><td>Socket-obligation edges: for each socket instance in its driving role (<code>forward</code> for <code>outgoing</code> channels, <code>reverse</code> for <code>incoming</code>), the channels with declared socketdef lists yield <code>(drive path, read path)</code>.</td></tr>
+<tr><td><code>where_edges</code></td><td><code>Vec&lt;(BString, BString)&gt;</code></td><td>Edges declared by <code>where</code> clauses on the module's own socket instance declarations (<code>where it.data dependson inp.data</code>): <code>(drive path, incoming path)</code>.</td></tr>
+<tr><td><code>imported_edges</code></td><td><code>Vec&lt;(BString, BString)&gt;</code></td><td>Edges imported from immediate submodule instances — the child's declared, socket-obligation, and <code>where</code> edges, prefixed with the instance name. Not module-local: the parent trusts the child's declarations without looking inside it.</td></tr>
+<tr><td><code>diagnostics</code></td><td><code>Vec&lt;Diagnostic&gt;</code></td><td>Contract violations: bad carriers (<code>DependsonBadCarrier</code>), bad entries (<code>DependsonBadEntry</code>), non-<code>it</code> carriers (<code>WhereNotIt</code>), undeclared dependencies (<code>DependsonUndeclared</code>, error), and unused entries (<code>DependsonUnused</code>, warning).</td></tr>
+</table>
+
+<h2>Can depend on</h2>
+<ul class="dep-list">
+<li><a href="dependency-graph.html"><code>DependencyGraph</code></a></li><li><a href="element-analysis.html"><code>ElementAnalysis</code></a></li><li><a href="location-region.html"><code>LocationRegion</code></a></li><li><a href="packages.html"><code>Packages</code></a></li><li><a href="parsing.html"><code>Parsing</code></a></li><li><a href="symbol-table.html"><code>SymbolTable</code></a></li></ul>
+
+<h2>Depended on by</h2>
+<ul class="dep-list">
+<li><a href="check-package.html"><code>CheckPackage</code></a></li><li><a href="combinational-cycle-check.html"><code>CombinationalCycleCheck</code></a></li></ul>
+
+<h2>Summary</h2>
+<p><code>dependson</code> does not <em>create</em> a combinational dependency; it declares <em>potential</em>. The declared set of an <code>outgoing</code>/<code>outgoing wire</code> port (or a driven socket channel) must be exhaustive: every <code>incoming</code> port the port can combinationally reach — through local drivers, local declared edges, socket obligations, and children's declared edges — must be declared, and anything left undeclared is an error. Over-declaration is a warning ("unused"), suppressed for <code>ext mod</code> (whose internals are invisible, so declarations cannot be justified locally) and for socketdef-derived obligations. Only <code>outgoing</code> and <code>outgoing wire</code> components may carry a <code>dependson</code> list, and entries must be the module's own <code>incoming</code> ports. The <a href="combinational-cycle-check.html"><code>CombinationalCycleCheck</code></a> runs over the potentiality graph this analysis produces (actual + declared + imported edges).</p>
+
+<h2>Pseudocode</h2>
+<pre><code>build_dependson_analysis(db, moddef):
+    symboltable = get_symboltable() -&gt; Arc&lt;SymbolTable&gt;
+    if symboltable.symbol(moddef).kind() != ModDef:
+        return empty analysis
+    element_analysis = get_element_analysis(moddef) -&gt; Arc&lt;ElementAnalysis&gt;
+    parsing = get_parsing(location.package()) -&gt; Arc&lt;Parsing&gt;
+    for each component declaration with a `dependson` list:
+        check the carrier kind (only `outgoing` / `outgoing wire` may carry it)
+        for each entry: check it is an own `incoming` port
+        record declared_edges / diagnostics
+    get_packages() -&gt; Arc&lt;PackageTable&gt;   # resolving socketdefs and submodule targets
+    for each socket instance in its driving role:
+        record socket_edges from the socketdef channel's `dependson` lists
+    for each socket instance with `where` clauses:
+        validate the carrier (`it.&lt;CH&gt;`, driven channel) and each entry
+        record where_edges / diagnostics
+    for each submodule instance:
+        walk the child's AST directly (not via the child's own analysis,
+            so instantiation cycles cannot recurse):
+        import the child's declared edges, socket obligations, and `where`
+            edges as imported_edges, prefixed with the instance name
+    graph = get_dependency_graph(moddef) -&gt; Arc&lt;DependencyGraph&gt;
+    for each own outgoing / outgoing wire component (and driven socket channel):
+        check exhaustiveness of the declared set over the potentiality graph
+            (local actual Combinational edges + declared + socket + imported)
+        check unused entries (suppressed for `ext mod` and socket obligations)
+        region = get_location_region(component.location()) -&gt; Region   # for diagnostics
+    return Arc&lt;DependsonAnalysis&gt;</code></pre>
+
+<h2>Details</h2>
+<p>Carrier-kind rules: only <code>outgoing</code> and <code>outgoing wire</code> may carry a <code>dependson</code> list; entries must resolve to the module's own <code>incoming</code> ports (a submodule instance's channels do not count). <code>where</code> clauses may additionally name the receiving channels of the module's own socket instances — the only way to declare a dependency on another socket's channels or on plain <code>incoming</code> ports, which is why such a dependency left undeclared is an error. A <code>Clock</code>-typed outgoing port is exempt from the exhaustiveness check: its provenance is the clock checker's business, not the data <code>dependson</code> machinery's.</p>
+
+<dl class="meta">
+<dt>Getter</dt><dd><code>get_dependson_analysis</code></dd>
+<dt>Build function</dt><dd><code>virdant/src/queries/dependson.rs</code></dd>
+<dt>Kind</dt><dd>derived</dd>
+</dl>
+
+<footer>Part of the <a href="index.html">Virdant Db query wiki</a>.</footer>
+</body>
+</html>

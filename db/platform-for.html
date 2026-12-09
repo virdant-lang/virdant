@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>PlatformFor — Virdant Db wiki</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<h1>PlatformFor <span class="qkind">derived</span></h1>
+<p class="summary">Resolves a module's <code>for</code> clause to the platform item's symbol — or reports why it could not be resolved.</p>
+
+<h2>Query key</h2>
+<p><code>symbol_id: SymbolId</code> — the symbol of the moddef whose <code>for</code> clause is resolved.</p>
+
+<h2>Result type</h2>
+<p><code>Result&lt;Option&lt;SymbolId&gt;, Diagnostic&gt;</code>.</p>
+<ul>
+<li><code>Ok(None)</code> — the module has no <code>for</code> clause, or is an <code>ext mod</code> (no ports to match, no meaningful binding).</li>
+<li><code>Ok(Some(SymbolId))</code> — the clause resolved to a platform item.</li>
+<li><code>Err(Diagnostic)</code> — the clause names an unresolvable item (<code>UnresolvedItem</code>), a non-platform item (<code>ExpectedPlatform</code>), or fails the publication-visibility check.</li>
+</ul>
+
+<h2>Can depend on</h2>
+<ul class="dep-list">
+<li><a href="location-region.html"><code>LocationRegion</code></a></li><li><a href="packages.html"><code>Packages</code></a></li><li><a href="parsing.html"><code>Parsing</code></a></li><li><a href="symbol-table.html"><code>SymbolTable</code></a></li></ul>
+
+<h2>Depended on by</h2>
+<ul class="dep-list">
+<li><a href="check-package.html"><code>CheckPackage</code></a></li><li><a href="cross-package-checks.html"><code>CrossPackageChecks</code></a></li><li><a href="element-analysis.html"><code>ElementAnalysis</code></a></li><li><a href="required-ports.html"><code>RequiredPorts</code></a></li></ul>
+
+<h2>Summary</h2>
+<p>Looks up the module's <code>for</code> clause in the module's own AST and resolves the written name through the <a href="symbol-table.html"><code>SymbolTable</code></a>. A qualified reference (<code>pkg::Platform</code>) resolves in the named package (via <a href="packages.html"><code>Packages</code></a>); a bare name resolves in the defining package only — imports enable only qualified references. The name must resolve to a platform item. The result feeds everything platform-related: <a href="required-ports.html"><code>RequiredPorts</code></a> (which ports the module must still declare), the exact port match, synthesized platform ports in <a href="element-analysis.html"><code>ElementAnalysis</code></a>, and platform annotation accessors (<code>@fpga</code>, <code>@part</code>, <code>@pin</code>, <code>@period_ns</code>, <code>@noinitial</code>).</p>
+
+<h2>Pseudocode</h2>
+<pre><code>build_platform_for(db, moddef_symbol_id):
+    resolve_platform_for(db, moddef_symbol_id):
+        symboltable = get_symboltable() -&gt; Arc&lt;SymbolTable&gt;
+        parsing = get_parsing(symbol.package()) -&gt; Arc&lt;Parsing&gt;
+        if the moddef is `ext`:
+            return Ok(None)
+        for_node = the moddef's `for` clause
+        if there is no `for` clause:
+            return Ok(None)
+        if the clause is package-qualified:
+            packages = get_packages() -&gt; Arc&lt;PackageTable&gt;
+            platform = resolve the name in the named package
+        else:
+            platform = resolve the name in the defining package
+        if unresolved:
+            return Err(UnresolvedItem)
+        if platform.kind() != Platform:
+            return Err(ExpectedPlatform)
+        run the publication-visibility check on the resolved item
+            (get_parsing / get_packages / get_symboltable /
+            get_location_region -&gt; Region inside the check)
+        return Ok(Some(platform.id()))</code></pre>
+
+<dl class="meta">
+<dt>Getter</dt><dd><code>get_platform_for</code></dd>
+<dt>Build function</dt><dd><code>virdant/src/analysis/platform.rs</code></dd>
+<dt>Kind</dt><dd>derived</dd>
+</dl>
+
+<footer>Part of the <a href="index.html">Virdant Db query wiki</a>.</footer>
+</body>
+</html>

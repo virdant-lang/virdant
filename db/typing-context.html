@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>TypingContext — Virdant Db wiki</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<h1>TypingContext <span class="qkind">derived</span></h1>
+<p class="summary">Builds an item's name-binding environment — mapping each component's path to its element and type — as the starting scope for the item's <a href="typing.html"><code>Typing</code></a> passes.</p>
+
+<h2>Query key</h2>
+<p><code>symbol_id: SymbolId</code> — the item (mod def, socket def, platform, etc.) whose component bindings are wanted.</p>
+
+<h2>Result type</h2>
+<p><code>TypingContext</code> — returned unwrapped (no <code>Arc</code>/<code>Option</code>/<code>Result</code>). It is an ordered list of bindings, later entries shadowing earlier ones:</p>
+<table>
+<tr><th>Component</th><th>Type</th><th>Description</th></tr>
+<tr><td><code>context</code></td><td><code>Vec&lt;(BString, (Referent, Option&lt;Type&gt;))&gt;</code></td><td>Each binding pairs a name (a component path like <code>fifo.a</code>) with its referent and, when known, its type.</td></tr>
+<tr><td><code>Referent</code></td><td><code>Component(ElementId) | Local(Location)</code></td><td>What a name denotes: a component in the <a href="element-analysis.html"><code>ElementAnalysis</code></a>, or a local binding (from a pattern) at a source location.</td></tr>
+</table>
+<p>Lookups scan backwards for the most recent binding of a name. This query only pushes components; local bindings (pattern-bound variables in statement <code>match</code> arms) are pushed later by <a href="typing.html"><code>Typing</code></a> when it extends the context.</p>
+
+<h2>Can depend on</h2>
+<ul class="dep-list">
+<li><a href="element-analysis.html"><code>ElementAnalysis</code></a></li><li><a href="typedefs.html"><code>TypeDefs</code></a></li></ul>
+
+<h2>Depended on by</h2>
+<ul class="dep-list">
+<li><a href="typing.html"><code>Typing</code></a></li>
+</ul>
+
+<h2>Summary</h2>
+<p>Before a driver expression can be checked, its free names must resolve to something: a component of the enclosing item, with a flow direction and a type. This query produces that scope once per item, derived from the item's <a href="element-analysis.html"><code>ElementAnalysis</code></a>, so every expression root of the item starts from the same bindings. Component paths are flattened into dotted strings exactly as the <a href="element-analysis.html"><code>ElementAnalysis</code></a> spells them (<code>sub.a</code>, <code>sock.chan</code>), and a component whose declared type failed to resolve simply carries <code>None</code> as its type — the missing type is reported elsewhere. A <a href="typedefs.html"><code>TypeDefs</code></a> fetch is also made today but its result is not yet used (a <code>TODO</code> in the source reserves it for future use).</p>
+
+<h2>Pseudocode</h2>
+<pre><code>build_typing_context(db, item) -&gt; TypingContext:
+    element_analysis = get_element_analysis(item) -&gt; ElementAnalysis
+    typedefs = get_typedefs() -&gt; [TypeDef]   # fetched but unused (TODO in source)
+    context = TypingContext::new()
+    for id in element_analysis.components():
+        element = element_analysis.component(id)
+        path = element_analysis.path_string(id)
+        context = context.push_component(path, id, element.typ().cloned())
+    return context</code></pre>
+
+<dl class="meta">
+<dt>Getter</dt><dd><code>get_typing_context</code></dd>
+<dt>Build function</dt><dd><code>virdant/src/queries/typing.rs</code></dd>
+<dt>Kind</dt><dd>derived</dd>
+</dl>
+
+<footer>Part of the <a href="index.html">Virdant Db query wiki</a>.</footer>
+</body>
+</html>

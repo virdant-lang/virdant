@@ -1,0 +1,89 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>CheckDrivers — Virdant Db wiki</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<h1>CheckDrivers <span class="qkind">derived</span></h1>
+<p class="summary">Validates all driver-related rules for one module: driver types match component kinds, non-sinkable components get no drivers, and sink-capable components get exactly one.</p>
+
+<h2>Query key</h2>
+<p><code>symbol_id: SymbolId</code> — the item (module) whose drivers are checked. External (<code>ext mod</code>) modules return no diagnostics.</p>
+
+<h2>Result type</h2>
+<p><code>Arc&lt;Vec&lt;Diagnostic&gt;&gt;</code> — every driver-rule diagnostic for the module, each anchored at a source region (a <code>Diagnostic</code> pairs a <code>Region</code> with a <code>DiagnosticPayload</code>).</p>
+
+<h2>Can depend on</h2>
+<ul class="dep-list">
+<li><a href="driver-analysis.html"><code>DriverAnalysis</code></a></li><li><a href="element-analysis.html"><code>ElementAnalysis</code></a></li><li><a href="location-region.html"><code>LocationRegion</code></a></li><li><a href="parsing.html"><code>Parsing</code></a></li><li><a href="symbol-location.html"><code>SymbolLocation</code></a></li><li><a href="symbol-table.html"><code>SymbolTable</code></a></li></ul>
+
+<h2>Depended on by</h2>
+<ul class="dep-list">
+<li><a href="check-package.html"><code>CheckPackage</code></a></li>
+</ul>
+
+<h2>Summary</h2>
+<p>This query turns the module's <a href="driver-analysis.html"><code>DriverAnalysis</code></a> and <a href="element-analysis.html"><code>ElementAnalysis</code></a> into driver-rule diagnostics. It first forwards any diagnostics the driver analysis itself produced, then checks that each driver's type (continuous <code>:=</code> vs. latched <code>&lt;=</code>) matches its component kind, that drivers never target components which cannot sink, and that every sink-capable component is driven exactly once — not zero times (<code>NoDrivers</code>/<code>NoRegDrivers</code>) and not multiple times (<code>MultipleDrivers</code>). It also performs the syntactic conflicting-write check for memories: two sibling <code>when</code> clauses of one write site whose guards are unrelated by <code>else</code> may both fire in one cycle, which a single-port memory cannot honor (<code>OverlappingMemoryWrites</code>). The query is invoked per module from <a href="check-package.html"><code>CheckPackage</code></a>.</p>
+
+<h2>Pseudocode</h2>
+<pre><code>check_drivers(db, symbol_id) -&gt; Arc&lt;Vec&lt;Diagnostic&gt;&gt;:
+    symboltable = get_symboltable() -&gt; Arc&lt;SymbolTable&gt;
+    symbol = symboltable.symbol(symbol_id)
+    parsing = get_parsing(symbol.package) -&gt; Arc&lt;Parsing&gt;
+    location = get_symbol_location(symbol_id) -&gt; Location
+    moddef_node = parsing.ast_node(location.ast_node_id)
+    if mod_def.is_ext:
+        return []                          # external modules are not checked
+    element_analysis = get_element_analysis(symbol_id) -&gt; Arc&lt;ElementAnalysis&gt;
+    driver_analysis = get_driver_analysis(symbol_id) -&gt; Arc&lt;DriverAnalysis&gt;
+
+    # wrong driver types (also forwards driver_analysis.diagnostics)
+    for (comp, drivers) in driver_analysis.drivers():
+        expected = Latched for Reg/OutgoingReg/Memory, else Continuous
+        for driver in drivers:
+            if driver type != expected:
+                region = get_location_region(driver.location) -&gt; Region
+                emit WrongDriverType / MemoryAssignInsteadOfLassign
+
+    # drivers targeting a component that cannot sink
+    for (target_path, driver_entries) in syntactic driver locations:
+        if component resolves and not component.can_sink():
+            for (_driver_type, location) in driver_entries:
+                region = get_location_region(location) -&gt; Region
+                emit DriverForSink
+
+    # zero / multiple drivers per sink-capable component
+    for component in element_analysis.components():
+        skip nets; skip memories (no write site required)
+        skip undriven outgoing Clock ports (clock-provenance exemption)
+        drivers = driver_analysis.drivers()[component]
+        if component.can_sink():
+            if no drivers: emit NoDrivers or NoRegDrivers
+            elif len(drivers) &gt; 1:
+                for driver in drivers:
+                    region = get_location_region(driver.location) -&gt; Region
+                    emit MultipleDrivers
+
+    # syntactic conflicting memory writes
+    for memory components:
+        walk driver tree; a Driver::If with more than one non-Absent
+        when clause:
+            region = get_location_region(clause.location) -&gt; Region
+            emit OverlappingMemoryWrites
+
+    return Arc::new(diagnostics)</code></pre>
+
+<h2>Details</h2>
+<p>Emitted diagnostics: <code>WrongDriverType</code>, <code>MemoryAssignInsteadOfLassign</code> (a <code>:=</code> on a memory — a warning that still writes), <code>DriverForSink</code>, <code>NoDrivers</code>, <code>NoRegDrivers</code>, <code>MultipleDrivers</code>, <code>OverlappingMemoryWrites</code>. The driver targets in the sink check are resolved from the raw AST driver statements (<code>get_all_driver_locations</code>), not from <a href="driver-analysis.html"><code>DriverAnalysis</code></a>, so an unresolvable target simply finds no component and is skipped here. Match arms are disjoint by construction, so only <code>when</code> clauses participate in the overlapping-write check.</p>
+
+<dl class="meta">
+<dt>Getter</dt><dd><code>check_drivers</code></dd>
+<dt>Build function</dt><dd><code>virdant/src/queries/check_drivers.rs</code></dd>
+<dt>Kind</dt><dd>derived</dd>
+</dl>
+
+<footer>Part of the <a href="index.html">Virdant Db query wiki</a>.</footer>
+</body>
+</html>

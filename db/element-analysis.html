@@ -1,0 +1,91 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>ElementAnalysis — Virdant Db wiki</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<h1>ElementAnalysis <span class="qkind">derived</span></h1>
+<p class="summary">Flattens one item (typically a moddef) into a tree of named elements — components, submodules, and sockets — resolving their types, clock classes, platform, and name references.</p>
+
+<h2>Query key</h2>
+<p><code>symbol_id: SymbolId</code> — the symbol id of the item being flattened (a moddef, or another item-kind symbol).</p>
+
+<h2>Result type</h2>
+<p><code>Arc&lt;ElementAnalysis&gt;</code> — the flattened element tree for one item. Its fields are private; semantics:</p>
+<table>
+<tr><th>Field</th><th>Type</th><th>Description</th></tr>
+<tr><td><code>moddef</code></td><td><code>SymbolId</code></td><td>The analyzed item's symbol id.</td></tr>
+<tr><td><code>root</code></td><td><code>ElementId</code></td><td>Always <code>ElementId(0)</code>: the synthetic root element standing for the item itself.</td></tr>
+<tr><td><code>elements</code></td><td><code>IndexMap&lt;ElementId, Element&gt;</code></td><td>All elements (root, components, submodules, sockets), each carrying kind, location, flow, type, depth, clock, domain, and flags.</td></tr>
+<tr><td><code>canonical</code></td><td><code>IndexMap&lt;ElementId, ElementPath&gt;</code></td><td>Dotted path of each element, rooted at the item (the root's path is <code>self</code>).</td></tr>
+<tr><td><code>children_of</code> / <code>parents</code></td><td><code>IndexMap&lt;ElementId, Vec&lt;ElementId&gt;&gt;</code> / <code>IndexMap&lt;ElementId, Option&lt;ElementId&gt;&gt;</code></td><td>Element-tree structure for traversal.</td></tr>
+<tr><td><code>implicit_clock</code></td><td><code>Option&lt;ElementId&gt;</code></td><td>The implicit clock element, if the item defines or inherits one.</td></tr>
+<tr><td><code>clock_sources</code> / <code>clock_canonical</code></td><td><code>Vec&lt;ElementId&gt;</code> / <code>IndexMap&lt;ElementId, ElementId&gt;</code></td><td>Computed clock classes: which elements share a clock, and each element's canonical clock.</td></tr>
+<tr><td><code>platform</code></td><td><code>Option&lt;SymbolId&gt;</code></td><td>The platform declaration bound to this item, if any.</td></tr>
+<tr><td><code>references</code></td><td><code>IndexMap&lt;Location, (ElementId, ReferenceKind)&gt;</code></td><td>Name references in expressions mapped to the element they denote (use, driver target, etc.).</td></tr>
+<tr><td><code>diagnostics</code></td><td><code>Vec&lt;Diagnostic&gt;</code></td><td>Element-level diagnostics: bad memory shapes, undeclared uses, socket/clock errors, etc.</td></tr>
+</table>
+
+<h2>Can depend on</h2>
+<ul class="dep-list">
+<li><a href="location-region.html"><code>LocationRegion</code></a></li><li><a href="package-analysis.html"><code>PackageAnalysis</code></a></li><li><a href="packages.html"><code>Packages</code></a></li><li><a href="parsing.html"><code>Parsing</code></a></li><li><a href="platform-for.html"><code>PlatformFor</code></a></li><li><a href="symbol-table.html"><code>SymbolTable</code></a></li><li><a href="type-at.html"><code>TypeAt</code></a></li><li><a href="type-index.html"><code>TypeIndex</code></a></li></ul>
+
+<h2>Depended on by</h2>
+<ul class="dep-list">
+<li><a href="check-drivers.html"><code>CheckDrivers</code></a></li><li><a href="check-initial.html"><code>CheckInitial</code></a></li><li><a href="check-package.html"><code>CheckPackage</code></a></li><li><a href="clock-check.html"><code>ClockCheck</code></a></li><li><a href="combinational-cycle-check.html"><code>CombinationalCycleCheck</code></a></li><li><a href="dependency-graph.html"><code>DependencyGraph</code></a></li><li><a href="dependson-analysis.html"><code>DependsonAnalysis</code></a></li><li><a href="driver-analysis.html"><code>DriverAnalysis</code></a></li><li><a href="elaboration.html"><code>Elaboration</code></a></li><li><a href="expected-type.html"><code>ExpectedType</code></a></li><li><a href="match-coverage.html"><code>MatchCoverage</code></a></li><li><a href="missing-match-cases.html"><code>MissingMatchCases</code></a></li><li><a href="ports-of.html"><code>PortsOf</code></a></li><li><a href="required-ports.html"><code>RequiredPorts</code></a></li><li><a href="symbol-references.html"><code>SymbolReferences</code></a></li><li><a href="type-check.html"><code>TypeCheck</code></a></li><li><a href="typing-context.html"><code>TypingContext</code></a></li><li><a href="typing.html"><code>Typing</code></a></li></ul>
+
+<h2>Summary</h2>
+<p>This is the workhorse query for reasoning about what an item actually contains. Starting from the item's AST node (found via <a href="symbol-table.html"><code>SymbolTable</code></a> and <a href="parsing.html"><code>Parsing</code></a>), the build function walks every top-level statement and creates an <code>Element</code> for each declared component, submodule instance, and socket, annotating it with the component kind, flow, and type (type names are resolved by <a href="type-at.html"><code>TypeAt</code></a> on the type node). Submodule and socket declarations are chased into their defining packages (via <a href="packages.html"><code>Packages</code></a> and the imports of the item's <a href="package-analysis.html"><code>PackageAnalysis</code></a>, and more <a href="parsing.html"><code>Parsing</code></a> calls) so that instantiation arguments and ext-ness can be checked; element-level diagnostics are rendered with <a href="location-region.html"><code>LocationRegion</code></a>. Afterwards, clock classes are computed over the element tree and the platform is resolved with <a href="platform-for.html"><code>PlatformFor</code></a>, whose ports are merged in as synthetic elements. Every downstream driver/clock/dependency query operates on the element tree produced here.</p>
+
+<h2>Pseudocode</h2>
+<pre><code>build_element_analysis(db, symbol_id) -&gt; Arc&lt;ElementAnalysis&gt;:
+    symboltable = get_symboltable() -&gt; Arc&lt;SymbolTable&gt;
+    moddef_location = symboltable.symbol(symbol_id).location()
+    flat = build_flat_analysis(db, symbol_id):
+        symboltable = get_symboltable() -&gt; Arc&lt;SymbolTable&gt;
+        location = symboltable.symbol(symbol_id).location()
+        parsing = get_parsing(location.package) -&gt; Arc&lt;Parsing&gt;
+        item_ast = parsing.ast_node(location.ast_node_id)
+        package_analysis = get_package_analysis(location.package) -&gt; Arc&lt;PackageAnalysis&gt;
+        for import in package_analysis.imports():
+            if import != location.package:
+                get_package_analysis(import) -&gt; Arc&lt;PackageAnalysis&gt;   # force import analyses
+        for stmt in item_ast.children():
+            match stmt.payload():
+                Component:
+                    typ = get_type_at(typ_node.location) -&gt; Option&lt;Type&gt;
+                    if component is Reg/OutgoingReg with Clock/Reset type: check memory shape
+                    register element(path, kind, flow, typ, ...)
+                Submodule:
+                    typ = get_type_at(typ_node.location) -&gt; Option&lt;Type&gt;
+                    packages = get_packages() -&gt; Arc&lt;PackageTable&gt;
+                    submodule_is_ext = moddef_is_ext(...): get_parsing(submodule_location.package) -&gt; Arc&lt;Parsing&gt;
+                    submodule_args = checked_instantiation_args(...): get_parsing(submodule_location.package) -&gt; Arc&lt;Parsing&gt;
+                        resolve_instantiation_args(...):                # helper in types/typedef.rs
+                            get_type_index() -&gt; Arc&lt;TypeIndex&gt;
+                    register submodule element
+                Socket:
+                    typ = get_type_at(typ_node.location) -&gt; Option&lt;Type&gt;
+                    packages = get_packages() -&gt; Arc&lt;PackageTable&gt;
+                    socket_args = checked_instantiation_args(...): get_parsing(socket_location.package) -&gt; Arc&lt;Parsing&gt;
+                    register socket element
+        # name-reference collection over expressions (no further queries)
+        platform = get_platform_for(symbol_id) -&gt; Result&lt;Option&lt;SymbolId&gt;, Diagnostic&gt;
+        for undeclared platform-port use:
+            region = get_location_region(location) -&gt; Region   # for the diagnostic
+    return Arc::new(ElementAnalysis::from_flat(flat, moddef_location))</code></pre>
+
+<h2>Details</h2>
+<p>The build is two-staged: <code>build_flat_analysis</code> produces a flat, path-keyed list of elements plus clock classes, platform, and references; <code>ElementAnalysis::from_flat</code> then indexes it into the tree (<code>canonical</code> paths, <code>children_of</code>/<code>parents</code>) and attaches the synthetic root element. Clock classes are computed from clock drivers and socket roles so that every element maps to a canonical clock element. The query is cached per <code>symbol_id</code>, so all driver, clock, and dependency checks that share an item reuse one flattening.</p>
+
+<dl class="meta">
+<dt>Getter</dt><dd><code>get_element_analysis</code></dd>
+<dt>Build function</dt><dd><code>virdant/src/analysis/element.rs</code></dd>
+<dt>Kind</dt><dd>derived</dd>
+</dl>
+
+<footer>Part of the <a href="index.html">Virdant Db query wiki</a>.</footer>
+</body>
+</html>

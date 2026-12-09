@@ -1,0 +1,56 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>StructFields — Virdant Db wiki</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<h1>StructFields <span class="qkind">derived</span></h1>
+<p class="summary">Lists the fields of a struct definition, each with its symbol, name, and resolved type.</p>
+
+<h2>Query key</h2>
+<p><code>symbol_id: SymbolId</code> — the symbol of the <code>StructDef</code> item whose fields are listed. Any other symbol kind yields an empty list.</p>
+
+<h2>Result type</h2>
+<p><code>Vec&lt;StructField&gt;</code> — note: <em>not</em> wrapped in <code>Arc</code>, unlike most query results. Each <code>StructField</code> (<code>virdant/src/analysis/structs.rs</code>) is:</p>
+<table>
+<tr><th>Field</th><th>Type</th><th>Description</th></tr>
+<tr><td><code>field_symbol_id</code></td><td><code>SymbolId</code></td><td>The field's own symbol in the <a href="symbol-table.html"><code>SymbolTable</code></a> (a child slot of the struct's symbol).</td></tr>
+<tr><td><code>name</code></td><td><code>BString</code></td><td>The field's name as written.</td></tr>
+<tr><td><code>typ</code></td><td><code>Option&lt;Type&gt;</code></td><td>The field's type, resolved from the type annotation via <a href="type-at.html"><code>TypeAt</code></a>; <code>None</code> if the annotation does not resolve.</td></tr>
+</table>
+
+<h2>Can depend on</h2>
+<ul class="dep-list">
+<li><a href="parsing.html"><code>Parsing</code></a></li><li><a href="symbol-table.html"><code>SymbolTable</code></a></li><li><a href="type-at.html"><code>TypeAt</code></a></li></ul>
+
+<h2>Depended on by</h2>
+<ul class="dep-list">
+<li><a href="typing.html"><code>Typing</code></a></li>
+</ul>
+
+<h2>Summary</h2>
+<p>Guards on the symbol kind: only <code>StructDef</code> items have fields; anything else returns an empty vector. For a struct, it iterates the direct <code>Field</code> children of the struct's AST node, looks each field's symbol up as a child slot of the struct's symbol, and resolves the field's type annotation with <a href="type-at.html"><code>TypeAt</code></a>. Used wherever struct field structure matters: type checking of field access expressions, constructor signatures, and display.</p>
+
+<h2>Pseudocode</h2>
+<pre><code>build_struct_fields(db, symbol_id):
+    symboltable = get_symboltable() -&gt; Arc&lt;SymbolTable&gt;
+    if symboltable.symbol(symbol_id).kind() != StructDef:
+        return []
+    parsing = get_parsing(struct_location.package()) -&gt; Arc&lt;Parsing&gt;
+    for each Field node child of the struct's AST:
+        field_symbol = symboltable.slot(symbol_id, field_name)
+        typ = get_type_at(typ_node.location()) -&gt; Option&lt;Type&gt;
+        push StructField { field_symbol_id, name, typ }
+    return fields   # plain Vec&lt;StructField&gt;, not Arc'd</code></pre>
+
+<dl class="meta">
+<dt>Getter</dt><dd><code>get_struct_fields</code></dd>
+<dt>Build function</dt><dd><code>virdant/src/analysis/structs.rs</code></dd>
+<dt>Kind</dt><dd>derived</dd>
+</dl>
+
+<footer>Part of the <a href="index.html">Virdant Db query wiki</a>.</footer>
+</body>
+</html>

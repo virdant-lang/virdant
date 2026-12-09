@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Typeof — Virdant Db wiki</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<h1>Typeof <span class="qkind">derived</span></h1>
+<p class="summary">Returns the type of the expression at a location, by running (or reusing) the <a href="typing.html"><code>Typing</code></a> pass of its enclosing expression root and looking the node up in its annotations.</p>
+
+<h2>Query key</h2>
+<p><code>location: Location</code> — the expression node whose type is wanted.</p>
+
+<h2>Result type</h2>
+<p><code>Result&lt;Type, Vec&lt;Diagnostic&gt;&gt;</code> — the node's type on success; on failure, diagnostics describing why no type could be determined (no enclosing expression root, or the root's typing annotated no type for the node).</p>
+
+<h2>Can depend on</h2>
+<ul class="dep-list">
+<li><a href="expr-roots.html"><code>ExprRoots</code></a></li><li><a href="location-region.html"><code>LocationRegion</code></a></li><li><a href="parsing.html"><code>Parsing</code></a></li><li><a href="symbol-table.html"><code>SymbolTable</code></a></li><li><a href="typing.html"><code>Typing</code></a></li></ul>
+
+<h2>Depended on by</h2>
+<ul class="dep-list">
+<li><a href="match-coverage.html"><code>MatchCoverage</code></a></li><li><a href="missing-match-cases.html"><code>MissingMatchCases</code></a></li><li><a href="typing.html"><code>Typing</code></a></li></ul>
+
+<h2>Summary</h2>
+<p>This is the direct "what type is this expression" question, as opposed to <a href="type-at.html"><code>TypeAt</code></a>, which answers the same question for type <em>annotations</em>. It locates the enclosing expression root, pulls that root's full <a href="typing.html"><code>Typing</code></a> result (running type checking and inference for it if it has not run yet), and reads the node's annotation. Because the whole root's typing is memoized, subsequent questions about sibling expressions in the same root are cache hits. Failure is reported as diagnostics rather than a panic, so callers can degrade gracefully on erroneous input.</p>
+
+<h2>Pseudocode</h2>
+<pre><code>build_typeof(db, location) -&gt; Result&lt;Type, Vec&lt;Diagnostic&gt;&gt;:
+    if let Some(exprroot) = find_exprroot(location):
+        typing = get_typing(exprroot) -&gt; Typing
+        if let Some(typ) = typing.type_of_node(location.ast_node_id()):
+            return Ok(typ)
+    region = get_location_region(location) -&gt; Region
+    return Err([Diagnostic::Todo("No expr root") at region])
+
+find_exprroot(location) -&gt; Option&lt;ExprRoot&gt;:   # shared with ExprRootFor
+    parsing = get_parsing(location.package()) -&gt; Parsing
+    item = item_for(location):   # walk up to the enclosing item node
+        symboltable = get_symboltable() -&gt; SymbolTable
+        parsing = get_parsing(location.package()) -&gt; Parsing
+        if none found: get_location_region(location) -&gt; Region  (then panic)
+    exprroot_ids = get_exprroots(item.id()) -&gt; [ExprRoot]
+        .map(|root| root.location().ast_node_id())
+    walk node = parsing.ast_node(location.ast_node_id()) up through
+        parents until one is in exprroot_ids; None if there is none</code></pre>
+
+<dl class="meta">
+<dt>Getter</dt><dd><code>get_typeof</code></dd>
+<dt>Build function</dt><dd><code>virdant/src/queries/typecheck.rs</code></dd>
+<dt>Kind</dt><dd>derived</dd>
+</dl>
+
+<footer>Part of the <a href="index.html">Virdant Db query wiki</a>.</footer>
+</body>
+</html>

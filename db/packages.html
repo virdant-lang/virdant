@@ -1,0 +1,46 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Packages — Virdant Db wiki</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<h1>Packages <span class="qkind input">input</span></h1>
+<p class="summary">The set of packages in the compilation, mapping <code>PackageId</code>s to package names, set directly by the tools rather than computed.</p>
+
+<h2>Query key</h2>
+<p>This query takes no parameters — it is memoized globally.</p>
+
+<h2>Result type</h2>
+<p><code>Arc&lt;PackageTable&gt;</code> — a table of all packages known to the compilation.</p>
+<table>
+<tr><th>Field</th><th>Type</th><th>Description</th></tr>
+<tr><td><code>names</code></td><td><code>Vec&lt;BString&gt;</code></td><td>Package name for each <code>PackageId</code>, indexed by id.</td></tr>
+<tr><td><code>by_name</code></td><td><code>IndexMap&lt;BString, PackageId&gt;</code></td><td>Reverse lookup: package name to <code>PackageId</code>.</td></tr>
+<tr><td><code>builtin</code></td><td><code>PackageId</code></td><td>Id of the <code>builtin</code> package, whose declarations are always in scope.</td></tr>
+</table>
+
+<h2>Can depend on</h2>
+<p>An input query — has no dependencies.</p>
+
+<h2>Depended on by</h2>
+<ul class="dep-list">
+<li><a href="check-package.html"><code>CheckPackage</code></a></li><li><a href="check.html"><code>Check</code></a></li><li><a href="clock-check.html"><code>ClockCheck</code></a></li><li><a href="cross-package-checks.html"><code>CrossPackageChecks</code></a></li><li><a href="dependson-analysis.html"><code>DependsonAnalysis</code></a></li><li><a href="diagnostics-for.html"><code>DiagnosticsFor</code></a></li><li><a href="elaboration.html"><code>Elaboration</code></a></li><li><a href="element-analysis.html"><code>ElementAnalysis</code></a></li><li><a href="match-coverage.html"><code>MatchCoverage</code></a></li><li><a href="missing-match-cases.html"><code>MissingMatchCases</code></a></li><li><a href="package-analysis.html"><code>PackageAnalysis</code></a></li><li><a href="platform-for.html"><code>PlatformFor</code></a></li><li><a href="symbol-references.html"><code>SymbolReferences</code></a></li><li><a href="symbol-table.html"><code>SymbolTable</code></a></li><li><a href="syntax-errors.html"><code>SyntaxErrors</code></a></li><li><a href="type-check.html"><code>TypeCheck</code></a></li><li><a href="type-index.html"><code>TypeIndex</code></a></li><li><a href="typing.html"><code>Typing</code></a></li></ul>
+<h2>Summary</h2>
+<p>The <code>Packages</code> query is one of the two roots of the query database (the other is <a href="source.html"><code>Source</code></a>). It is not computed by a build function: tools install it with <code>Db::set_packages</code>, which records the <code>PackageTable</code> in the cache and bumps the database revision. Every other query that needs to enumerate packages (for example <a href="symbol-table.html"><code>SymbolTable</code></a> and <a href="syntax-errors.html"><code>SyntaxErrors</code></a>) or to translate a package name into a <code>PackageId</code> reads it via <code>get_packages()</code>. The <code>builtin</code> package is required to exist in the table; its name is used to find the builtin declarations' ids.</p>
+
+<h2>Pseudocode</h2>
+<pre><code>No build function — set via Db::set_packages(packages):
+    cache[Packages] = Arc::new(packages)
+    revision is bumped and all cached values are invalidated</code></pre>
+
+<dl class="meta">
+<dt>Getter</dt><dd><code>get_packages</code></dd>
+<dt>Build function</dt><dd><code>virdant/src/db/guts.rs</code> (<code>Db::set_packages</code>)</dd>
+<dt>Kind</dt><dd>input</dd>
+</dl>
+
+<footer>Part of the <a href="index.html">Virdant Db query wiki</a>.</footer>
+</body>
+</html>

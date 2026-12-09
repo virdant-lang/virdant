@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>RequiredPorts — Virdant Db wiki</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<h1>RequiredPorts <span class="qkind">derived</span></h1>
+<p class="summary">Computes the platform-port obligation of one module: which platform its <code>for</code> clause resolved to, and which of that platform's ports the module must still declare itself.</p>
+
+<h2>Query key</h2>
+<p><code>symbol_id: SymbolId</code> — the symbol of the moddef whose port obligation is computed.</p>
+
+<h2>Result type</h2>
+<p><code>Arc&lt;crate::analysis::platform::PortRequirement&gt;</code> (<code>virdant/src/analysis/platform.rs</code>).</p>
+<table>
+<tr><th>Field</th><th>Type</th><th>Description</th></tr>
+<tr><td><code>platform</code></td><td><code>Option&lt;SymbolId&gt;</code></td><td>The platform the module's <code>for</code> clause resolved to. <code>None</code> when the module has no <code>for</code> clause, is an <code>ext mod</code>, or its clause does not resolve (the resolution diagnostic itself is carried by <a href="platform-for.html"><code>PlatformFor</code></a>).</td></tr>
+<tr><td><code>missing</code></td><td><code>Vec&lt;Port&gt;</code></td><td>The platform's ports not declared by the module itself.</td></tr>
+</table>
+
+<h2>Can depend on</h2>
+<ul class="dep-list">
+<li><a href="element-analysis.html"><code>ElementAnalysis</code></a></li><li><a href="platform-for.html"><code>PlatformFor</code></a></li><li><a href="ports-of.html"><code>PortsOf</code></a></li></ul>
+
+<h2>Depended on by</h2>
+<p>No queries depend on this one.</p>
+
+<h2>Summary</h2>
+<p>First resolves the module's platform with <a href="platform-for.html"><code>PlatformFor</code></a>; with no platform (or a failed resolution) the requirement is empty. Otherwise it lists the platform's ports with <a href="ports-of.html"><code>PortsOf</code></a> and subtracts the module's own declared ports. A platform port counts as satisfied only when the module declares a port of that path in its own body — a declared (non-synthetic) element whose kind <code>is_port()</code>. Synthetic ports (the platform ports <a href="element-analysis.html"><code>ElementAnalysis</code></a> inherits on the module's behalf) are excluded by construction, so <code>missing</code> is exactly the set of ports the "add missing platform ports" quickfix should offer — and also the set element-analysis would synthesize, except that synthesis additionally skips <code>Bidir</code> and default-less <code>outgoing</code> ports (which cannot be synthesized).</p>
+
+<h2>Pseudocode</h2>
+<pre><code>build_required_ports(db, moddef_symbol_id):
+    platform = get_platform_for(moddef_symbol_id) -&gt; Result&lt;Option&lt;SymbolId&gt;, Diagnostic&gt;
+    if platform is Ok(None) or Err(_):
+        return Arc&lt;PortRequirement&gt; { platform: None, missing: [] }
+    platform_ports = get_ports_of(platform_id) -&gt; Arc&lt;Vec&lt;Port&gt;&gt;
+    element_analysis = get_element_analysis(moddef_symbol_id) -&gt; Arc&lt;ElementAnalysis&gt;
+    declared = the paths of the module's own non-synthetic port-kind components
+    missing = platform_ports whose path is not in declared
+    return Arc&lt;PortRequirement&gt; { platform: Some(platform_id), missing }</code></pre>
+
+<dl class="meta">
+<dt>Getter</dt><dd><code>get_required_ports</code></dd>
+<dt>Build function</dt><dd><code>virdant/src/analysis/platform.rs</code></dd>
+<dt>Kind</dt><dd>derived</dd>
+</dl>
+
+<footer>Part of the <a href="index.html">Virdant Db query wiki</a>.</footer>
+</body>
+</html>

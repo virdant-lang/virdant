@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>CtorSignature — Virdant Db wiki</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<h1>CtorSignature <span class="qkind">derived</span></h1>
+<p class="summary">Returns a constructor's signature — the named parameter types and the owning type it constructs — read straight from its AST node and the <a href="type-index.html"><code>TypeIndex</code></a>.</p>
+
+<h2>Query key</h2>
+<p><code>ctor_symbol_id: SymbolId</code> — the union ctor or payload-carrying enumerant symbol whose signature is wanted.</p>
+
+<h2>Result type</h2>
+<p><code>Arc&lt;Signature&gt;</code>, where <code>Signature</code> is:</p>
+<table>
+<tr><th>Field</th><th>Type</th><th>Description</th></tr>
+<tr><td><code>parameters</code></td><td><code>Vec&lt;(BString, Type)&gt;</code></td><td>Named parameters in declaration order: name and type. Types are stored <em>as written</em> — inside a generic def they reference the def's parameters via <code>Type::Param</code>, to be substituted by the consumer.</td></tr>
+<tr><td><code>ret_typ</code></td><td><code>Type</code></td><td>The constructed type: <code>Usual(parent_id, [])</code>, where <code>parent_id</code> is the containing <code>UnionDef</code> or <code>EnumDef</code> symbol.</td></tr>
+</table>
+
+<h2>Can depend on</h2>
+<ul class="dep-list">
+<li><a href="parsing.html"><code>Parsing</code></a></li><li><a href="symbol-table.html"><code>SymbolTable</code></a></li><li><a href="type-index.html"><code>TypeIndex</code></a></li></ul>
+
+<h2>Depended on by</h2>
+<ul class="dep-list">
+<li><a href="expected-type.html"><code>ExpectedType</code></a></li><li><a href="match-coverage.html"><code>MatchCoverage</code></a></li><li><a href="missing-match-cases.html"><code>MissingMatchCases</code></a></li><li><a href="typing.html"><code>Typing</code></a></li></ul>
+
+<h2>Summary</h2>
+<p>Constructors are the way union and enum values are built and pattern-matched, and this query is their typed description. It uses the pre-built <a href="type-index.html"><code>TypeIndex</code></a> to resolve each parameter's type annotation — no type inference is re-run. A parameter whose type failed to resolve (a typo, or a parse error mid-edit) is skipped rather than crashing, so a half-written file still yields diagnostics. Consumers substitute generic parameters with the concrete type arguments of the instantiation via <code>types::substitute::substitute</code>.</p>
+
+<h2>Pseudocode</h2>
+<pre><code>build_ctor_signature(db, ctor_symbol_id) -&gt; Arc&lt;Signature&gt;:
+    symboltable = get_symboltable() -&gt; SymbolTable
+    ctor_symbol = symboltable.symbol(ctor_symbol_id)
+    parent_id = ctor_symbol.parent_id()   # containing UnionDef or EnumDef
+    ret_typ = Type::Usual(parent_id, [])
+    parsing = get_parsing(ctor_symbol.location().package()) -&gt; Parsing
+    type_index = get_type_index() -&gt; TypeIndex
+    parameters = []
+    for param_node in ctor_node.children():
+        skip non-Param children   # e.g. enumerant value expressions
+        name = parsing.string(param_node.name)
+        type_node = param_node.child(1)
+        typ = type_index.type_at(type_node.location()) -&gt; Option&lt;Type&gt;
+            # None when the parameter type failed to resolve: skip the
+            # parameter rather than panicking on half-written input
+        parameters.push((name, typ))
+    return Arc::new(Signature { parameters, ret_typ })</code></pre>
+
+<dl class="meta">
+<dt>Getter</dt><dd><code>get_ctor_signature</code></dd>
+<dt>Build function</dt><dd><code>virdant/src/types/signature.rs</code></dd>
+<dt>Kind</dt><dd>derived</dd>
+</dl>
+
+<footer>Part of the <a href="index.html">Virdant Db query wiki</a>.</footer>
+</body>
+</html>

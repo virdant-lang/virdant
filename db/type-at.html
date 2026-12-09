@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>TypeAt — Virdant Db wiki</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<h1>TypeAt <span class="qkind">derived</span></h1>
+<p class="summary">Looks up the type of one type-position AST node in the pre-built <a href="type-index.html"><code>TypeIndex</code></a>.</p>
+
+<h2>Query key</h2>
+<p><code>location: Location</code> — the AST node whose type is wanted. Returns the resolved type when the location is a type-position node indexed by the <a href="type-index.html"><code>TypeIndex</code></a>, and <code>None</code> otherwise (not a type node, or the type failed to resolve).</p>
+
+<h2>Result type</h2>
+<p><code>Option&lt;Type&gt;</code> — a resolved type value (<code>Bit</code>, <code>Clock</code>, <code>Reset</code>, <code>Word[width]</code>, <code>Param(id)</code>, or <code>Usual(symbol_id, args)</code>).</p>
+
+<h2>Can depend on</h2>
+<ul class="dep-list">
+<li><a href="type-index.html"><code>TypeIndex</code></a></li>
+</ul>
+
+<h2>Depended on by</h2>
+<ul class="dep-list">
+<li><a href="check-package.html"><code>CheckPackage</code></a></li><li><a href="elaboration.html"><code>Elaboration</code></a></li><li><a href="element-analysis.html"><code>ElementAnalysis</code></a></li><li><a href="expected-type.html"><code>ExpectedType</code></a></li><li><a href="struct-fields.html"><code>StructFields</code></a></li></ul>
+
+<h2>Summary</h2>
+<p>This is the read side of the <a href="type-index.html"><code>TypeIndex</code></a>: it answers "what type is written at this location" for any type-position node — a component's declared type, a struct field type, a type argument, an <code>as</code>-ascription, and so on. It performs no resolution or inference of its own; everything was computed once when the index was built. Queries that need the type of an <em>expression</em> rather than a type annotation use <a href="typeof.html"><code>Typeof</code></a> instead.</p>
+
+<h2>Pseudocode</h2>
+<pre><code>build_type_at(db, location) -&gt; Option&lt;Type&gt;:
+    type_index = get_type_index() -&gt; TypeIndex
+    return type_index.type_at(location).cloned()</code></pre>
+
+<dl class="meta">
+<dt>Getter</dt><dd><code>get_type_at</code></dd>
+<dt>Build function</dt><dd><code>virdant/src/types/typing.rs</code></dd>
+<dt>Kind</dt><dd>derived</dd>
+</dl>
+
+<footer>Part of the <a href="index.html">Virdant Db query wiki</a>.</footer>
+</body>
+</html>

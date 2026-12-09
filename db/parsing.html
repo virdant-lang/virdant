@@ -1,0 +1,54 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Parsing — Virdant Db wiki</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<h1>Parsing <span class="qkind">derived</span></h1>
+<p class="summary">Tokenizes and parses one package's source text once, caching the resulting arena-style AST together with all parse diagnostics.</p>
+
+<h2>Query key</h2>
+<p><code>package: PackageId</code> — one memoized parse per package.</p>
+
+<h2>Result type</h2>
+<p><code>Arc&lt;Parsing&gt;</code> — a self-contained parse of one package. Its fields are internal to the syntax module; semantically a <code>Parsing</code> holds:</p>
+<table>
+<tr><th>Component</th><th>Type</th><th>Description</th></tr>
+<tr><td><code>source</code></td><td><code>Source</code></td><td>The parsed source text, kept for string lookup and offset/line-col conversion.</td></tr>
+<tr><td><code>strings</code></td><td><code>Vec&lt;BString&gt;</code></td><td>Interned identifier/string table, in first-seen order.</td></tr>
+<tr><td><code>payloads</code></td><td><code>Vec&lt;AstNodePayload&gt;</code></td><td>The AST: one payload per <code>AstNodeId</code>, an arena-style flat tree.</td></tr>
+<tr><td><code>spans</code></td><td><code>Vec&lt;Span&gt;</code></td><td>Line-col span of every AST node, converted in one sweep at end of parse.</td></tr>
+<tr><td><code>span_table</code></td><td><code>Vec&lt;Span&gt;</code></td><td>Resolved spans for every <code>SpanId</code> recorded by grammar actions.</td></tr>
+<tr><td><code>parents</code> / <code>num_children</code></td><td><code>Vec&lt;AstNodeId&gt;</code> / <code>Vec&lt;u16&gt;</code></td><td>Parent links and child counts backing the flat-tree navigation.</td></tr>
+<tr><td><code>errors</code> / <code>error_data</code></td><td><code>Vec&lt;AstNodeId&gt;</code> / <code>Vec&lt;ParseError&gt;</code></td><td>Recovery positions and raw LALRPOP error-recovery data.</td></tr>
+<tr><td>diagnostics fields</td><td><code>Vec&lt;Diagnostic&gt;</code></td><td>Docstring, tab, indentation, and trailing-space diagnostics gathered during the parse.</td></tr>
+</table>
+
+<h2>Can depend on</h2>
+<ul class="dep-list">
+<li><a href="source.html"><code>Source</code></a></li>
+</ul>
+
+<h2>Depended on by</h2>
+<ul class="dep-list">
+<li><a href="check-drivers.html"><code>CheckDrivers</code></a></li><li><a href="check-initial.html"><code>CheckInitial</code></a></li><li><a href="check-package.html"><code>CheckPackage</code></a></li><li><a href="clock-check.html"><code>ClockCheck</code></a></li><li><a href="combinational-cycle-check.html"><code>CombinationalCycleCheck</code></a></li><li><a href="cross-package-checks.html"><code>CrossPackageChecks</code></a></li><li><a href="ctor-signature.html"><code>CtorSignature</code></a></li><li><a href="dependency-graph.html"><code>DependencyGraph</code></a></li><li><a href="dependson-analysis.html"><code>DependsonAnalysis</code></a></li><li><a href="driver-analysis.html"><code>DriverAnalysis</code></a></li><li><a href="elaboration.html"><code>Elaboration</code></a></li><li><a href="element-analysis.html"><code>ElementAnalysis</code></a></li><li><a href="expected-type.html"><code>ExpectedType</code></a></li><li><a href="expr-roots.html"><code>ExprRoots</code></a></li><li><a href="exprroot-for.html"><code>ExprRootFor</code></a></li><li><a href="location-region.html"><code>LocationRegion</code></a></li><li><a href="match-coverage.html"><code>MatchCoverage</code></a></li><li><a href="missing-match-cases.html"><code>MissingMatchCases</code></a></li><li><a href="package-analysis.html"><code>PackageAnalysis</code></a></li><li><a href="platform-for.html"><code>PlatformFor</code></a></li><li><a href="struct-fields.html"><code>StructFields</code></a></li><li><a href="symbol-references.html"><code>SymbolReferences</code></a></li><li><a href="symbol-table.html"><code>SymbolTable</code></a></li><li><a href="syntax-errors.html"><code>SyntaxErrors</code></a></li><li><a href="type-check.html"><code>TypeCheck</code></a></li><li><a href="type-index.html"><code>TypeIndex</code></a></li><li><a href="typedef.html"><code>TypeDef</code></a></li><li><a href="typedefs.html"><code>TypeDefs</code></a></li><li><a href="typeof.html"><code>Typeof</code></a></li><li><a href="typing.html"><code>Typing</code></a></li></ul>
+<h2>Summary</h2>
+<p>This is the entry point of the entire derived-query pipeline: nearly every other query reaches the AST by calling <code>get_parsing(package)</code> and walking its node arena. The build function is deliberately thin — fetch the package's <a href="source.html"><code>Source</code></a>, run the tokenizer plus the LALRPOP grammar on it, and wrap the result. Because the result is memoized per package, each file is tokenized and parsed at most once per database revision, and recovery errors and style diagnostics (tabs, indentation, trailing whitespace, misplaced docstrings) are collected here rather than in later checks.</p>
+
+<h2>Pseudocode</h2>
+<pre><code>build_parsing(db, package) -&gt; Arc&lt;Parsing&gt;:
+    source = get_source(package) -&gt; Source
+    parsing = tokenize_and_parse(source)   # pure: LALRPOP grammar + span conversion
+    return Arc::new(parsing)</code></pre>
+
+<dl class="meta">
+<dt>Getter</dt><dd><code>get_parsing</code></dd>
+<dt>Build function</dt><dd><code>virdant/src/queries/parsing.rs</code></dd>
+<dt>Kind</dt><dd>derived</dd>
+</dl>
+
+<footer>Part of the <a href="index.html">Virdant Db query wiki</a>.</footer>
+</body>
+</html>

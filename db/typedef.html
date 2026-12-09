@@ -1,0 +1,69 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>TypeDef — Virdant Db wiki</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<h1>TypeDef <span class="qkind">derived</span></h1>
+<p class="summary">Returns the <a href="typedef.html"><code>TypeDef</code></a> description of one type-definition item — its kind, declared generic parameters, and (for enums) width and evaluated enumerant values.</p>
+
+<h2>Query key</h2>
+<p><code>symbol_id: SymbolId</code> — one memoized instance per type-definition item (union, struct, enum, or builtin def).</p>
+
+<h2>Result type</h2>
+<p><code>Arc&lt;TypeDef&gt;</code> — the same struct the global <a href="typedefs.html"><code>TypeDefs</code></a> query produces one of.</p>
+
+<h2>Can depend on</h2>
+<ul class="dep-list">
+<li><a href="parsing.html"><code>Parsing</code></a></li><li><a href="symbol-table.html"><code>SymbolTable</code></a></li></ul>
+
+<h2>Depended on by</h2>
+<ul class="dep-list">
+<li><a href="check-package.html"><code>CheckPackage</code></a></li><li><a href="expected-type.html"><code>ExpectedType</code></a></li><li><a href="typing.html"><code>Typing</code></a></li></ul>
+
+<h2>Summary</h2>
+<p>This is the per-symbol variant of <a href="typedefs.html"><code>TypeDefs</code></a>: instead of walking every typedef item in the project, it builds the <a href="typedef.html"><code>TypeDef</code></a> for the single item identified by <code>symbol_id</code>, on demand. It computes exactly the same fields — kind, declared generic parameters, and, for enum definitions, the width and the evaluated enumerant values (word literals, or one-hot encoding when no value is given). A def's member types are stored <em>as written</em>, containing <code>Type::Param</code> references to the declared parameters; substitution to a concrete type happens at use sites via <code>types::substitute::substitute</code>.</p>
+
+<h2>Pseudocode</h2>
+<pre><code>build_typedef(db, symbol_id) -&gt; Arc&lt;TypeDef&gt;:
+    symboltable = get_symboltable() -&gt; SymbolTable
+    item_symbol = symboltable.symbol(symbol_id)
+    kind = match item_symbol.kind():
+        UnionDef:   TypeScheme::UnionDef
+        StructDef:  TypeScheme::StructDef
+        EnumDef:    TypeScheme::EnumDef
+        BuiltinDef: TypeScheme::BuiltinDef
+    params = params_of_item(item_symbol)   # reads the Generics declaration:
+        parsing = get_parsing(item_symbol.location().package()) -&gt; Parsing
+        return parsed Vec&lt;TypeParam&gt;, or [] when the def has none
+    if kind == EnumDef:
+        (width, enumerant_values) = eval_enumdef(item_symbol)   # const-evaluates each
+            # enumerant's word literal (or one-hot encodes them when
+            # no value is given), reading the EnumDef node from:
+            parsing = get_parsing(item_symbol.location().package()) -&gt; Parsing
+    else:
+        (width, enumerant_values) = (None, {})
+    return Arc::new(TypeDef { symbol_id, kind, params, width, enumerant_values })</code></pre>
+
+<h2>Details</h2>
+<p>Fields of the <code>TypeDef</code> struct:</p>
+<table>
+<tr><th>Field</th><th>Type</th><th>Description</th></tr>
+<tr><td><code>symbol_id</code></td><td><code>SymbolId</code></td><td>Id of the type-definition item this entry describes.</td></tr>
+<tr><td><code>kind</code></td><td><code>TypeScheme</code></td><td>Which kind of definition: <code>BuiltinDef</code>, <code>UnionDef</code>, <code>StructDef</code>, or <code>EnumDef</code>.</td></tr>
+<tr><td><code>params</code></td><td><code>Vec&lt;TypeParam&gt;</code></td><td>The generic parameters declared by the def (<code>[T : Type]</code>, <code>[n : Nat]</code>), in declaration order. <code>ParamId</code>s in member types index into this list.</td></tr>
+<tr><td><code>width</code></td><td><code>Option&lt;Width&gt;</code></td><td>For enums: the enum's width, either taken from a specified enumerant value or the enumerant count for one-hot encodings.</td></tr>
+<tr><td><code>enumerant_values</code></td><td><code>IndexMap&lt;SymbolId, WordValue&gt;</code></td><td>For enums: the evaluated value of every enumerant, in declaration order.</td></tr>
+</table>
+
+<dl class="meta">
+<dt>Getter</dt><dd><code>get_typedef</code></dd>
+<dt>Build function</dt><dd><code>virdant/src/types/typedef.rs</code></dd>
+<dt>Kind</dt><dd>derived</dd>
+</dl>
+
+<footer>Part of the <a href="index.html">Virdant Db query wiki</a>.</footer>
+</body>
+</html>

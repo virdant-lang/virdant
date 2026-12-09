@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>SymbolLocation — Virdant Db wiki</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<h1>SymbolLocation <span class="qkind">derived</span></h1>
+<p class="summary">Returns the AST-node <code>Location</code> where a symbol was declared.</p>
+
+<h2>Query key</h2>
+<p><code>symbol_id: SymbolId</code> — a dense id into the <a href="symbol-table.html"><code>SymbolTable</code></a>.</p>
+
+<h2>Result type</h2>
+<p><code>Location</code> — a copyable handle pairing a <code>PackageId</code> with an <code>AstNodeId</code>, uniquely identifying one AST node across the whole compilation. It is the canonical reference handle in the analysis layer; convert it to a source span with <a href="location-region.html"><code>LocationRegion</code></a>.</p>
+
+<h2>Can depend on</h2>
+<ul class="dep-list">
+<li><a href="symbol-table.html"><code>SymbolTable</code></a></li>
+</ul>
+
+<h2>Depended on by</h2>
+<ul class="dep-list">
+<li><a href="check-drivers.html"><code>CheckDrivers</code></a></li><li><a href="check-initial.html"><code>CheckInitial</code></a></li><li><a href="clock-check.html"><code>ClockCheck</code></a></li><li><a href="combinational-cycle-check.html"><code>CombinationalCycleCheck</code></a></li><li><a href="match-coverage.html"><code>MatchCoverage</code></a></li><li><a href="missing-match-cases.html"><code>MissingMatchCases</code></a></li></ul>
+
+<h2>Summary</h2>
+<p>A trivial lookup on top of the <a href="symbol-table.html"><code>SymbolTable</code></a>: fetch the table, index it by <code>symbol_id</code>, and return the symbol's declaration <code>Location</code>. It exists as a memoized query so that callers which only need a symbol's position get dependency tracking through the query system (a cache miss is recorded against <code>SymbolTable</code>) instead of reaching into the table by hand. Build functions throughout the analysis layer use it to go from a <code>SymbolId</code> — e.g. a moddef or a typedef — back to the AST node that declared it.</p>
+
+<h2>Pseudocode</h2>
+<pre><code>build_symbol_location(db, symbol_id) -&gt; Location:
+    symboltable = get_symboltable() -&gt; Arc&lt;SymbolTable&gt;
+    symbol = symboltable.symbol(symbol_id)
+    return symbol.location()</code></pre>
+
+<dl class="meta">
+<dt>Getter</dt><dd><code>get_symbol_location</code></dd>
+<dt>Build function</dt><dd><code>virdant/src/analysis/symbols.rs</code></dd>
+<dt>Kind</dt><dd>derived</dd>
+</dl>
+
+<footer>Part of the <a href="index.html">Virdant Db query wiki</a>.</footer>
+</body>
+</html>

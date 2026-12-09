@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>LocationRegion — Virdant Db wiki</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<h1>LocationRegion <span class="qkind">derived</span></h1>
+<p class="summary">Maps an AST-node <code>Location</code> to the source <code>Region</code> (package plus line-column span) of that node.</p>
+
+<h2>Query key</h2>
+<p><code>location: Location</code> — a <code>PackageId</code> paired with an <code>AstNodeId</code>.</p>
+
+<h2>Result type</h2>
+<p><code>Region</code> — a lightweight copyable value identifying a source position.</p>
+<table>
+<tr><th>Field</th><th>Type</th><th>Description</th></tr>
+<tr><td><code>package</code></td><td><code>PackageId</code></td><td>The package the region points into.</td></tr>
+<tr><td><code>span</code></td><td><code>Span</code></td><td>Start–end line-column pair (1-indexed), used for diagnostics rendering.</td></tr>
+</table>
+
+<h2>Can depend on</h2>
+<ul class="dep-list">
+<li><a href="parsing.html"><code>Parsing</code></a></li>
+</ul>
+
+<h2>Depended on by</h2>
+<ul class="dep-list">
+<li><a href="check-drivers.html"><code>CheckDrivers</code></a></li><li><a href="check-package.html"><code>CheckPackage</code></a></li><li><a href="clock-check.html"><code>ClockCheck</code></a></li><li><a href="combinational-cycle-check.html"><code>CombinationalCycleCheck</code></a></li><li><a href="cross-package-checks.html"><code>CrossPackageChecks</code></a></li><li><a href="dependson-analysis.html"><code>DependsonAnalysis</code></a></li><li><a href="element-analysis.html"><code>ElementAnalysis</code></a></li><li><a href="exprroot-for.html"><code>ExprRootFor</code></a></li><li><a href="match-coverage.html"><code>MatchCoverage</code></a></li><li><a href="missing-match-cases.html"><code>MissingMatchCases</code></a></li><li><a href="platform-for.html"><code>PlatformFor</code></a></li><li><a href="type-check.html"><code>TypeCheck</code></a></li><li><a href="type-index.html"><code>TypeIndex</code></a></li><li><a href="typeof.html"><code>Typeof</code></a></li></ul>
+<h2>Summary</h2>
+<p>Queries that build diagnostics usually carry only a <code>Location</code> (cheap to store and hash); when a diagnostic is finally rendered, this query converts the location into the human-facing <code>Region</code>. The build function fetches the containing package's <a href="parsing.html"><code>Parsing</code></a>, looks up the AST node for the location's <code>AstNodeId</code>, and returns its span. It is memoized per location, so repeated rendering of the same position is a cache hit.</p>
+
+<h2>Pseudocode</h2>
+<pre><code>build_location_region(db, location) -&gt; Region:
+    parsing = get_parsing(location.package) -&gt; Arc&lt;Parsing&gt;
+    node = parsing.ast_node(location.ast_node_id)
+    return node.region()</code></pre>
+
+<dl class="meta">
+<dt>Getter</dt><dd><code>get_location_region</code></dd>
+<dt>Build function</dt><dd><code>virdant/src/queries/syntax.rs</code></dd>
+<dt>Kind</dt><dd>derived</dd>
+</dl>
+
+<footer>Part of the <a href="index.html">Virdant Db query wiki</a>.</footer>
+</body>
+</html>

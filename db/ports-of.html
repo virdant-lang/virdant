@@ -1,0 +1,62 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>PortsOf — Virdant Db wiki</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<h1>PortsOf <span class="qkind">derived</span></h1>
+<p class="summary">Lists the external ports of a module or platform: each port's path, direction, and type, derived from the item's <code>ElementAnalysis</code>.</p>
+
+<h2>Query key</h2>
+<p><code>symbol_id: SymbolId</code> — the symbol of the moddef or platform whose ports are listed. Any other symbol kind yields an empty list.</p>
+
+<h2>Result type</h2>
+<p><code>Arc&lt;Vec&lt;Port&gt;&gt;</code>, in declaration order. Each <code>Port</code> (<code>virdant/src/analysis/ports.rs</code>) is:</p>
+<table>
+<tr><th>Field</th><th>Type</th><th>Description</th></tr>
+<tr><td><code>path</code></td><td><code>BString</code></td><td>The port's element path (for a socket channel, <code>&lt;socket&gt;.&lt;channel&gt;</code>).</td></tr>
+<tr><td><code>dir</code></td><td><code>PortDir</code></td><td><code>Input</code>, <code>Output</code>, or <code>Bidir</code>.</td></tr>
+<tr><td><code>typ</code></td><td><code>Option&lt;Type&gt;</code></td><td>The port's type, if it has one.</td></tr>
+</table>
+
+<h2>Can depend on</h2>
+<ul class="dep-list">
+<li><a href="element-analysis.html"><code>ElementAnalysis</code></a></li><li><a href="symbol-table.html"><code>SymbolTable</code></a></li></ul>
+
+<h2>Depended on by</h2>
+<ul class="dep-list">
+<li><a href="check-package.html"><code>CheckPackage</code></a></li><li><a href="required-ports.html"><code>RequiredPorts</code></a></li></ul>
+
+<h2>Summary</h2>
+<p>Walks the children of the root element of the item's <a href="element-analysis.html"><code>ElementAnalysis</code></a>. Submodules are skipped. For socket instances, each channel with a source or sink flow becomes an <code>Input</code> or <code>Output</code> port respectively (module-centric flow: <code>Source</code> means the value enters this module's scope). For declared components, the component kind decides the direction: <code>incoming</code> → <code>Input</code>; <code>outgoing</code>, <code>outgoing wire</code>, and <code>outgoing reg</code> → <code>Output</code>; <code>bus</code> → <code>Bidir</code>; other internal kinds are skipped. Used for platform port matching (<a href="required-ports.html"><code>RequiredPorts</code></a>, the exact port match) and for external tooling (<code>vir build</code> reads platforms through the same getter).</p>
+
+<h2>Pseudocode</h2>
+<pre><code>build_ports_of(db, symbol_id):
+    symboltable = get_symboltable() -&gt; Arc&lt;SymbolTable&gt;
+    if symboltable.symbol(symbol_id).kind() not in { ModDef, Platform }:
+        return Arc&lt;Vec&lt;Port&gt;&gt;([])
+    element_analysis = get_element_analysis(symbol_id) -&gt; Arc&lt;ElementAnalysis&gt;
+    for each child of element_analysis.root():
+        if child is a Submodule:
+            skip
+        if child is a Socket:
+            for each channel with Flow Source or Sink:
+                dir = Input for Source, Output for Sink
+                push Port(path, dir, typ)
+        if child is a Component whose kind is a port kind:
+            dir = Input (incoming) / Output (outgoing, outgoing wire,
+                outgoing reg) / Bidir (bus)
+            push Port(path, dir, typ)
+    return Arc&lt;Vec&lt;Port&gt;&gt;(ports)</code></pre>
+
+<dl class="meta">
+<dt>Getter</dt><dd><code>get_ports_of</code></dd>
+<dt>Build function</dt><dd><code>virdant/src/analysis/ports.rs</code></dd>
+<dt>Kind</dt><dd>derived</dd>
+</dl>
+
+<footer>Part of the <a href="index.html">Virdant Db query wiki</a>.</footer>
+</body>
+</html>

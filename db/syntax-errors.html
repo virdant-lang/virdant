@@ -1,0 +1,45 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>SyntaxErrors — Virdant Db wiki</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<h1>SyntaxErrors <span class="qkind">derived</span></h1>
+<p class="summary">Collects every package's parse diagnostics into one flat list, so callers can report syntax problems without walking packages themselves.</p>
+
+<h2>Query key</h2>
+<p>This query takes no parameters — it is memoized globally.</p>
+
+<h2>Result type</h2>
+<p><code>Arc&lt;Vec&lt;Diagnostic&gt;&gt;</code> — the union of all diagnostics produced by parsing every package: LALRPOP recovery errors plus docstring, tab, indentation, and trailing-space diagnostics. Order follows <code>PackageTable</code> id order.</p>
+
+<h2>Can depend on</h2>
+<ul class="dep-list">
+<li><a href="packages.html"><code>Packages</code></a></li><li><a href="parsing.html"><code>Parsing</code></a></li></ul>
+
+<h2>Depended on by</h2>
+<p>No queries depend on this one.</p>
+
+<h2>Summary</h2>
+<p>The build function iterates all packages from <a href="packages.html"><code>Packages</code></a>, pulls each <a href="parsing.html"><code>Parsing</code></a> (forcing every package to be parsed), and concatenates their diagnostics. It is a convenience aggregation: anyone wanting "all syntax errors in the project" gets them from one getter. Note that db.rs carries the comment <em>TODO is this even useful?</em> on this query — it is a candidate for removal or reshaping, so avoid building new features on top of it.</p>
+
+<h2>Pseudocode</h2>
+<pre><code>build_syntax_errors(db) -&gt; Arc&lt;Vec&lt;Diagnostic&gt;&gt;:
+    packages = get_packages() -&gt; Arc&lt;PackageTable&gt;
+    diagnostics = []
+    for package in packages.ids():
+        parsing = get_parsing(package) -&gt; Arc&lt;Parsing&gt;
+        diagnostics.extend(parsing.diagnostics())
+    return Arc::new(diagnostics)</code></pre>
+
+<dl class="meta">
+<dt>Getter</dt><dd><code>get_syntax_errors</code></dd>
+<dt>Build function</dt><dd><code>virdant/src/queries/syntax.rs</code></dd>
+<dt>Kind</dt><dd>derived</dd>
+</dl>
+
+<footer>Part of the <a href="index.html">Virdant Db query wiki</a>.</footer>
+</body>
+</html>

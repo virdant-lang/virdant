@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>ExprRootFor — Virdant Db wiki</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<h1>ExprRootFor <span class="qkind">derived</span></h1>
+<p class="summary">Finds the nearest expression root enclosing a location — the entry point of the <a href="typing.html"><code>Typing</code></a> pass that will annotate the expression at that location.</p>
+
+<h2>Query key</h2>
+<p><code>location: Location</code> — the AST node whose containing expression root is wanted.</p>
+
+<h2>Result type</h2>
+<p><code>ExprRoot</code> — a single-field struct carrying the root's <code>Location</code> (package and AST node id). Note: not wrapped in <code>Arc</code> or <code>Option</code>.</p>
+
+<h2>Can depend on</h2>
+<ul class="dep-list">
+<li><a href="expr-roots.html"><code>ExprRoots</code></a></li><li><a href="location-region.html"><code>LocationRegion</code></a></li><li><a href="parsing.html"><code>Parsing</code></a></li><li><a href="symbol-table.html"><code>SymbolTable</code></a></li></ul>
+
+<h2>Depended on by</h2>
+<p>No queries depend on this one.</p>
+
+<h2>Summary</h2>
+<p>This query answers the inverse of <a href="expr-roots.html"><code>ExprRoots</code></a>: given any expression node, it walks up the AST until it reaches a node that <a href="expr-roots.html"><code>ExprRoots</code></a> listed for the containing item, and returns that root. It only exists as its own query because every caller that resolves a location to a typing needs to agree on the same root lookup. It is infallible by design: if no ancestor is an expression root, the build function dumps the AST state and panics — such a location cannot occur in a valid expression query, and a panic is easier to debug than a silent <code>None</code> flowing into the typing engine.</p>
+
+<h2>Pseudocode</h2>
+<pre><code>build_exprroot_for(db, location) -&gt; ExprRoot:
+    if let Some(exprroot) = find_exprroot(location):
+        return exprroot
+    # fallthrough: dump builder state and node text, then
+    panic!("No ExprRoot found")
+
+find_exprroot(location) -&gt; Option&lt;ExprRoot&gt;:
+    parsing = get_parsing(location.package()) -&gt; Parsing
+    item = item_for(location):   # walk up to the enclosing item node
+        symboltable = get_symboltable() -&gt; SymbolTable
+        parsing = get_parsing(location.package()) -&gt; Parsing
+        if none found: get_location_region(location) -&gt; Region  (then panic)
+    exprroot_ids = get_exprroots(item.id()) -&gt; [ExprRoot]
+        .map(|root| root.location().ast_node_id())
+    node = parsing.ast_node(location.ast_node_id())
+    loop:
+        if node.id() in exprroot_ids:
+            return Some(ExprRoot::new(node.location()))
+        node = node.parent()   # None at the root of the item
+    return None</code></pre>
+
+<dl class="meta">
+<dt>Getter</dt><dd><code>get_exprroot_for</code></dd>
+<dt>Build function</dt><dd><code>virdant/src/queries/typecheck.rs</code></dd>
+<dt>Kind</dt><dd>derived</dd>
+</dl>
+
+<footer>Part of the <a href="index.html">Virdant Db query wiki</a>.</footer>
+</body>
+</html>

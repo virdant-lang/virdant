@@ -1,0 +1,68 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>SymbolTable — Virdant Db wiki</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<h1>SymbolTable <span class="qkind">derived</span></h1>
+<p class="summary">Walks every package's AST to build the global table of named declarations — modules, structs, enums, sockets, platforms, components, and fields — keyed by fully-qualified name and indexed by dense <code>SymbolId</code>s.</p>
+
+<h2>Query key</h2>
+<p>This query takes no parameters — it is memoized globally.</p>
+
+<h2>Result type</h2>
+<p><code>Arc&lt;SymbolTable&gt;</code> — the global declaration table.</p>
+<table>
+<tr><th>Field</th><th>Type</th><th>Description</th></tr>
+<tr><td><code>symbols</code></td><td><code>IndexMap&lt;BString, Symbol&gt;</code></td><td>All symbols keyed by fully-qualified name (FQN, e.g. <code>pkg::ModDef</code>), in declaration order.</td></tr>
+<tr><td><code>symbols_by_id</code></td><td><code>Vec&lt;Symbol&gt;</code></td><td>The same symbols indexed by dense <code>SymbolId</code> (private; accessed via <code>symbol(id)</code>).</td></tr>
+<tr><td><code>diagnostics</code></td><td><code>Vec&lt;Diagnostic&gt;</code></td><td>Diagnostics gathered while building the table: import errors from <a href="package-analysis.html"><code>PackageAnalysis</code></a> plus duplicate/invalid slot declarations.</td></tr>
+<tr><td><code>builtin_names</code></td><td><code>IndexSet&lt;BString&gt;</code></td><td>Names of declarations that come from the builtin package (always implicitly in scope).</td></tr>
+<tr><td><code>builtin</code></td><td><code>PackageId</code></td><td>Id of the builtin package.</td></tr>
+</table>
+<p>Each entry is a <code>Symbol</code>: <code>id: SymbolId</code>, <code>fqn: BString</code>, <code>name: BString</code>, <code>location: Location</code> (the item's AST node), <code>kind: SymbolKind</code> (<code>ModDef</code>, <code>StructDef</code>, <code>EnumDef</code>, <code>FnDef</code>, <code>SocketDef</code>, <code>Platform</code>, <code>Field</code>, <code>Ctor</code>, …), and <code>parent_id: Option&lt;SymbolId&gt;</code> linking slots and fields to their owning item. The table also exposes lookup helpers: <code>resolve(fqn)</code>, <code>items()</code> / <code>items_in(package)</code>, <code>typedefs()</code>, and <code>slots(item)</code> / <code>slot(item, name)</code>.</p>
+
+<h2>Can depend on</h2>
+<ul class="dep-list">
+<li><a href="package-analysis.html"><code>PackageAnalysis</code></a></li><li><a href="packages.html"><code>Packages</code></a></li><li><a href="parsing.html"><code>Parsing</code></a></li></ul>
+
+<h2>Depended on by</h2>
+<ul class="dep-list">
+<li><a href="check-drivers.html"><code>CheckDrivers</code></a></li><li><a href="check-initial.html"><code>CheckInitial</code></a></li><li><a href="check-package.html"><code>CheckPackage</code></a></li><li><a href="clock-check.html"><code>ClockCheck</code></a></li><li><a href="combinational-cycle-check.html"><code>CombinationalCycleCheck</code></a></li><li><a href="cross-package-checks.html"><code>CrossPackageChecks</code></a></li><li><a href="ctor-signature.html"><code>CtorSignature</code></a></li><li><a href="dependency-graph.html"><code>DependencyGraph</code></a></li><li><a href="dependson-analysis.html"><code>DependsonAnalysis</code></a></li><li><a href="driver-analysis.html"><code>DriverAnalysis</code></a></li><li><a href="elaboration.html"><code>Elaboration</code></a></li><li><a href="element-analysis.html"><code>ElementAnalysis</code></a></li><li><a href="expected-type.html"><code>ExpectedType</code></a></li><li><a href="expr-roots.html"><code>ExprRoots</code></a></li><li><a href="exprroot-for.html"><code>ExprRootFor</code></a></li><li><a href="match-coverage.html"><code>MatchCoverage</code></a></li><li><a href="missing-match-cases.html"><code>MissingMatchCases</code></a></li><li><a href="platform-for.html"><code>PlatformFor</code></a></li><li><a href="ports-of.html"><code>PortsOf</code></a></li><li><a href="struct-fields.html"><code>StructFields</code></a></li><li><a href="symbol-location.html"><code>SymbolLocation</code></a></li><li><a href="symbol-references.html"><code>SymbolReferences</code></a></li><li><a href="type-check.html"><code>TypeCheck</code></a></li><li><a href="type-index.html"><code>TypeIndex</code></a></li><li><a href="typedef.html"><code>TypeDef</code></a></li><li><a href="typedefs.html"><code>TypeDefs</code></a></li><li><a href="typeof.html"><code>Typeof</code></a></li><li><a href="typing.html"><code>Typing</code></a></li></ul>
+<h2>Summary</h2>
+<p>This is the name-resolution backbone of the compiler. For each package it pulls the <a href="package-analysis.html"><code>PackageAnalysis</code></a> (top-level item names, import diagnostics) and the <a href="parsing.html"><code>Parsing</code></a> (the actual AST nodes), then creates one <code>Symbol</code> per item with an FQN of the form <code>package::name</code>, and descends into items to register nested declarations: moddef submodules/sockets/components, struct/union/enum/typedef slots, and platform ports. Declarations in the builtin package are additionally recorded in <code>builtin_names</code> so bare references can resolve against them. Every later query that needs to find a declaration by name or id — <a href="symbol-location.html"><code>SymbolLocation</code></a>, <a href="element-analysis.html"><code>ElementAnalysis</code></a>, typedef and typing queries — starts from this table.</p>
+
+<h2>Pseudocode</h2>
+<pre><code>build_symboltable(db) -&gt; Arc&lt;SymbolTable&gt;:
+    packages = get_packages() -&gt; Arc&lt;PackageTable&gt;
+    symbols, diagnostics, builtin_names = [], [], []
+    for package in packages.ids():
+        analysis = get_package_analysis(package) -&gt; Arc&lt;PackageAnalysis&gt;
+        parsing = get_parsing(package) -&gt; Arc&lt;Parsing&gt;
+        diagnostics.extend(analysis.diagnostics())
+        for item_name in analysis.item_names():
+            node = parsing.ast_node(analysis.item_ast_node_id(item_name))
+            register Symbol(fqn = "pkg::item_name", location, kind = kind_of(node))
+            if package == packages.builtin():
+                builtin_names.add(item_name)
+            match node.payload():
+                ModDef:    register submodules, sockets, components (recursively)
+                StructDef | UnionDef | EnumDef | BuiltinDef: register slots/ctors/enumerants
+                Platform:  register platform ports
+                FnDef | SocketDef: no nested declarations
+    return Arc::new(SymbolTable { ... })</code></pre>
+
+<h2>Details</h2>
+<p>All packages are processed in <code>PackageTable</code> id order, so <code>SymbolId</code>s are assigned deterministically: builtin declarations come first, then each user package's items in declaration order. Slot symbols get <code>parent_id</code> set to their owning item's id; a duplicated or otherwise invalid slot name produces a diagnostic instead of being dropped.</p>
+
+<dl class="meta">
+<dt>Getter</dt><dd><code>get_symboltable</code></dd>
+<dt>Build function</dt><dd><code>virdant/src/analysis/symbols.rs</code></dd>
+<dt>Kind</dt><dd>derived</dd>
+</dl>
+
+<footer>Part of the <a href="index.html">Virdant Db query wiki</a>.</footer>
+</body>
+</html>

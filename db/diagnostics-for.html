@@ -1,0 +1,53 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>DiagnosticsFor — Virdant Db wiki</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<h1>DiagnosticsFor <span class="qkind">derived</span></h1>
+<p class="summary">Returns one package's diagnostics — every diagnostic <a href="check.html"><code>Check</code></a> would report whose region is anchored in that package — without materializing the whole project's set.</p>
+
+<h2>Query key</h2>
+<p><code>package: PackageId</code> — the package whose diagnostics are wanted.</p>
+
+<h2>Result type</h2>
+<p><code>Arc&lt;Vec&lt;Diagnostic&gt;&gt;</code> — the package-anchored diagnostics, deduplicated and sorted by source region.</p>
+
+<h2>Can depend on</h2>
+<ul class="dep-list">
+<li><a href="check-package.html"><code>CheckPackage</code></a></li><li><a href="cross-package-checks.html"><code>CrossPackageChecks</code></a></li><li><a href="packages.html"><code>Packages</code></a></li></ul>
+
+<h2>Depended on by</h2>
+<p>No queries depend on this one.</p>
+
+<h2>Summary</h2>
+<p>This is the convenience the LSP wants: per-file diagnostics without running <a href="check.html"><code>Check</code></a> over the whole project. It takes the package's <a href="check-package.html"><code>CheckPackage</code></a> result and keeps only the diagnostics whose region is anchored in the package, then does the same for <a href="cross-package-checks.html"><code>CrossPackageChecks</code></a> (a pub-visibility warning can anchor at a definition in this package for a reference made from another, and the global symbol-table/type-index diagnostics anchor wherever they arise), and finally applies the same <code>finalize_diagnostics</code> post-processing <a href="check.html"><code>Check</code></a> uses: collapse duplicate <code>ReferencedWhileNotPub</code> warnings, sort by region.</p>
+
+<h2>Pseudocode</h2>
+<pre><code>diagnostics_for(db, package) -&gt; Arc&lt;Vec&lt;Diagnostic&gt;&gt;:
+    diagnostics =
+        get_check_package(package) -&gt; Arc&lt;Vec&lt;Diagnostic&gt;&gt;      # CheckPackage
+        filtered to diag.region().package() == package
+    diagnostics.extend(
+        get_cross_package_checks() -&gt; Arc&lt;Vec&lt;Diagnostic&gt;&gt;      # CrossPackageChecks
+        filtered to diag.region().package() == package)
+    finalize_diagnostics(db, diagnostics):
+        get_packages() -&gt; Arc&lt;PackageTable&gt;
+        collapse duplicate ReferencedWhileNotPub warnings
+        sort by (package name, start, end)
+    return Arc::new(diagnostics)</code></pre>
+
+<h2>Details</h2>
+<p>The package-anchored half of <a href="check-package.html"><code>CheckPackage</code></a> is not the whole story in reverse: a package's own analyses can also warn at a non-<code>pub</code> item's definition site in <em>another</em> package, and those copies belong to that other package's set. Within <code>diagnostics_for</code>, every <code>ReferencedWhileNotPub</code> copy comes from the cross-package checks — the per-item analyses only ever anchor this warning at the referenced item's definition in another package (a same-package reference returns early in <code>check_item_reference</code>), so those copies are filtered out by region before the de-duplication runs.</p>
+
+<dl class="meta">
+<dt>Getter</dt><dd><code>diagnostics_for</code></dd>
+<dt>Build function</dt><dd><code>virdant/src/queries/check.rs</code></dd>
+<dt>Kind</dt><dd>derived</dd>
+</dl>
+
+<footer>Part of the <a href="index.html">Virdant Db query wiki</a>.</footer>
+</body>
+</html>

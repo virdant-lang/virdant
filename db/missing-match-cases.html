@@ -1,0 +1,78 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>MissingMatchCases — Virdant Db wiki</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<h1>MissingMatchCases <span class="qkind">derived</span></h1>
+<p class="summary">Returns the missing cases of the <code>match</code> node at a given location as structured data — the payload behind the <code>vir ls</code> "Add missing match cases" quickfix.</p>
+
+<h2>Query key</h2>
+<p><code>location: Location</code> — the location of the <code>match</code> node whose missing cases are wanted.</p>
+
+<h2>Result type</h2>
+<p><code>Arc&lt;Vec&lt;MissingCase&gt;&gt;</code> — the cases no arm covers, in reporting order. <code>MissingCase</code> is an enum:</p>
+<table>
+<tr><th>Variant</th><th>Payload</th><th>Description</th></tr>
+<tr><td><code>Slot</code></td><td><code>SymbolId</code></td><td>A union ctor or enum enumerant slot which no arm covers (spelled <code>#Name</code> / <code>@Name(params)</code> by the renderer).</td></tr>
+<tr><td><code>WordLit</code></td><td><code>(u64, Width)</code></td><td>A word-literal value which no arm covers, together with the subject's width — the width travels with the case so renderers can cap enumeration for wide subjects (the quickfix skips suggestions for words wider than 10 bits).</td></tr>
+<tr><td><code>BitLit</code></td><td><code>bool</code></td><td>A bit-literal value which no arm covers.</td></tr>
+</table>
+
+<h2>Can depend on</h2>
+<ul class="dep-list">
+<li><a href="ctor-signature.html"><code>CtorSignature</code></a></li><li><a href="element-analysis.html"><code>ElementAnalysis</code></a></li><li><a href="location-region.html"><code>LocationRegion</code></a></li><li><a href="packages.html"><code>Packages</code></a></li><li><a href="parsing.html"><code>Parsing</code></a></li><li><a href="symbol-location.html"><code>SymbolLocation</code></a></li><li><a href="symbol-table.html"><code>SymbolTable</code></a></li><li><a href="type-index.html"><code>TypeIndex</code></a></li><li><a href="typeof.html"><code>Typeof</code></a></li></ul>
+
+<h2>Depended on by</h2>
+<p>No queries depend on this one.</p>
+
+<h2>Summary</h2>
+<p>Where <a href="match-coverage.html"><code>MatchCoverage</code></a> reports missing cases as diagnostic text, this query exposes them as structured <code>MissingCase</code> values a client can turn into edit actions. It locates the item containing the queried location (via <code>item_for</code>), collects the item's <code>match</code> nodes exactly as <a href="match-coverage.html"><code>MatchCoverage</code></a> does, finds the one at the queried location, and runs the same shared coverage checker — so the quickfix suggestions and the compiler's "not covered" diagnostics can never diverge. The result is empty when the match is exhaustive, has an <code>else</code> (which covers everything), is exempt from exhaustiveness checking, or its subject fails to typecheck.</p>
+
+<h2>Pseudocode</h2>
+<pre><code>build_missing_match_cases(db, location) -&gt; Arc&lt;Vec&lt;MissingCase&gt;&gt;:
+    item = item_for(db, location):
+        symboltable = get_symboltable() -&gt; Arc&lt;SymbolTable&gt;
+        parsing = get_parsing(location.package) -&gt; Arc&lt;Parsing&gt;
+        # walk up the AST to the containing item; panics (rendering the
+        # region via get_location_region(location)) if none is found
+    symboltable = get_symboltable() -&gt; Arc&lt;SymbolTable&gt;
+    symbol = symboltable.symbol(item.id)
+    parsing = get_parsing(symbol.package) -&gt; Arc&lt;Parsing&gt;
+    item_location = get_symbol_location(item.id) -&gt; Location
+    item_node = parsing.ast_node(item_location.ast_node_id)
+    if item_node.contains_errors():
+        return []
+
+    for (match_node, it_context) in collect_match_nodes(item_node):
+        if match_node.location != location:
+            continue
+        subject = match_node.match_subject()
+        subject_typ = get_typeof(subject.location) -&gt; Result&lt;Type, Vec&lt;Diagnostic&gt;&gt;   # Typeof
+        outcome = check_match_coverage(db, match_node, it_context, subject_typ):
+            get_element_analysis(item.id) -&gt; Arc&lt;ElementAnalysis&gt;   # resolving `it`
+            get_ctor_signature(ctor) -&gt; Arc&lt;Signature&gt;              # ctor payloads, arm overlap
+            get_type_index().type_at(...)                           # ascribed patterns
+            get_parsing(...) -&gt; Arc&lt;Parsing&gt;
+            render_missing_case(...):                               # quickfix text
+                render_type_in_package(...):                        # helper in types/render.rs
+                    get_symboltable() -&gt; Arc&lt;SymbolTable&gt;
+                    get_packages() -&gt; Arc&lt;PackageTable&gt;
+        return outcome.missing
+
+    return []</code></pre>
+
+<h2>Details</h2>
+<p>The query shares both the coverage checker and its renderer with the compiler's diagnostics: rendering the result with the diagnostic's 3-case cap yields exactly the <code>MatchNotExhaustive</code> diagnostic's <code>missing</code> text, and the result is empty exactly when no such diagnostic fires. Unlike <a href="match-coverage.html"><code>MatchCoverage</code></a>, which checks every match in an item, this query stops at the first match whose location equals the query key (<code>break</code>/<code>return</code>, not <code>continue</code>, when the subject fails to typecheck — there is nothing to suggest).</p>
+
+<dl class="meta">
+<dt>Getter</dt><dd><code>get_missing_match_cases</code></dd>
+<dt>Build function</dt><dd><code>virdant/src/queries/match_coverage.rs</code></dd>
+<dt>Kind</dt><dd>derived</dd>
+</dl>
+
+<footer>Part of the <a href="index.html">Virdant Db query wiki</a>.</footer>
+</body>
+</html>
