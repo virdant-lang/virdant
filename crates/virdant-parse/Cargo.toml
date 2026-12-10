@@ -3,6 +3,10 @@ name = "virdant-parse"
 version = "0.1.0"
 edition = "2024"
 
+[[bin]]
+name = "parse-watch"
+path = "src/bin/parse-watch.rs"
+
 [dependencies]
 bstr = "1.14.0"
 clap = { version = "4.5.46", features = ["derive"] }
@@ -10,7 +14,7 @@ indexmap = "2.14.2"
 lalrpop-util = "0.23.2"
 logos = "0.16.2"
 serde = { version = "1", features = ["derive"] }
-serde_json = "1.0.149"
+serde_json = { version = "1.0.149", features = ["preserve_order"] }
 lalrpop = { version = "0.23.1", path = "../../vendor/lalrpop/lalrpop" }
 
 [build-dependencies]

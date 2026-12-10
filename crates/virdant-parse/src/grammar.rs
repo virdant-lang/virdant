@@ -1,10 +1,34 @@
+use std::collections::BTreeSet;
+
 use logos::Logos;
 
 pub mod table;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Grammar {
+    pub tokens: Vec<TokenDecl>,
     pub rules: Vec<Rule>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum TokenDeclKind {
+    Kind(String),
+    Literal(String),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct TokenDecl {
+    pub kind: TokenDeclKind,
+    pub span: (usize, usize),
+}
+
+impl TokenDeclKind {
+    pub fn text(&self) -> &str {
+        match self {
+            TokenDeclKind::Kind(name) => name,
+            TokenDeclKind::Literal(text) => text,
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -14,16 +38,20 @@ pub struct Rule {
 }
 
 #[derive(Clone, Debug, PartialEq)]
-pub struct Alternative(pub Vec<Item>);
+pub struct Alternative(pub Vec<Atom>);
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Atom {
+    pub item: Item,
+    pub suffix: Option<Suffix>,
+    pub span: (usize, usize),
+}
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Item {
     T(String),
     Nt(String),
-    Opt(Box<Item>),
-    Star(Box<Item>),
-    Plus(Box<Item>),
-    Group(Vec<Item>),
+    Group(Vec<Atom>),
 }
 
 #[derive(Copy, Clone, Debug, PartialEq)]
@@ -50,6 +78,8 @@ impl std::error::Error for GrammarError {}
 #[derive(Logos, Clone, Debug, PartialEq)]
 #[logos(skip r"[ \t\r\n]+", skip(r"//[^\n]*", allow_greedy = true))]
 pub enum Tok {
+    #[token("token")]
+    TokenKw,
     #[regex(r"[a-zA-Z_][a-zA-Z0-9_]*", |lex| lex.slice().to_string())]
     Ident(String),
 
@@ -93,10 +123,105 @@ pub fn tokenize(text: &str) -> Result<Vec<(usize, Tok, usize)>, GrammarError> {
 
 pub fn parse_grammar(text: &str) -> Result<Grammar, GrammarError> {
     let tokens = tokenize(text)?;
-    crate::grammar_parser::GrammarParser::new()
+    let grammar = crate::grammar_parser::GrammarParser::new()
         .parse(tokens)
         .map_err(|error| GrammarError {
             offset: 0,
             message: format!("{error:?}"),
-        })
+        })?;
+    grammar.validate()?;
+    Ok(grammar)
+}
+
+impl Grammar {
+    pub fn validate(&self) -> Result<(), GrammarError> {
+        let mut declared: BTreeSet<&str> = BTreeSet::new();
+        for decl in &self.tokens {
+            let text = decl.kind.text();
+            if declared.contains(text) {
+                return Err(GrammarError {
+                    offset: decl.span.0,
+                    message: format!("duplicate token declaration {text:?}"),
+                });
+            }
+            declared.insert(text);
+        }
+
+        let mut rule_names: BTreeSet<&str> = BTreeSet::new();
+        for rule in &self.rules {
+            if !rule_names.insert(rule.name.as_str()) {
+                return Err(GrammarError {
+                    offset: 0,
+                    message: format!("duplicate rule {:?}", rule.name),
+                });
+            }
+        }
+
+        for decl in &self.tokens {
+            let TokenDeclKind::Kind(name) = &decl.kind else {
+                continue;
+            };
+            if rule_names.contains(name.as_str()) {
+                return Err(GrammarError {
+                    offset: decl.span.0,
+                    message: format!("token {name:?} conflicts with a rule of the same name"),
+                });
+            }
+        }
+
+        let kind_names: BTreeSet<&str> = self
+            .tokens
+            .iter()
+            .filter_map(|decl| match &decl.kind {
+                TokenDeclKind::Kind(name) => Some(name.as_str()),
+                TokenDeclKind::Literal(_) => None,
+            })
+            .collect();
+
+        for rule in &self.rules {
+            for alternative in &rule.alternatives {
+                for atom in &alternative.0 {
+                    self.validate_atom(atom, &rule.name, &declared, &kind_names, &rule_names)?;
+                }
+            }
+        }
+
+        Ok(())
+    }
+
+    fn validate_atom(
+        &self,
+        atom: &Atom,
+        rule_name: &str,
+        declared: &BTreeSet<&str>,
+        kind_names: &BTreeSet<&str>,
+        rule_names: &BTreeSet<&str>,
+    ) -> Result<(), GrammarError> {
+        match &atom.item {
+            Item::T(text) => {
+                if !declared.contains(text.as_str()) {
+                    return Err(GrammarError {
+                        offset: atom.span.0,
+                        message: format!("undeclared token {text:?} in rule {rule_name:?}"),
+                    });
+                }
+            }
+            Item::Nt(name) => {
+                if !kind_names.contains(name.as_str()) && !rule_names.contains(name.as_str()) {
+                    return Err(GrammarError {
+                        offset: atom.span.0,
+                        message: format!(
+                            "undeclared reference {name:?} in rule {rule_name:?}: not a declared token or rule"
+                        ),
+                    });
+                }
+            }
+            Item::Group(atoms) => {
+                for atom in atoms {
+                    self.validate_atom(atom, rule_name, declared, kind_names, rule_names)?;
+                }
+            }
+        }
+        Ok(())
+    }
 }

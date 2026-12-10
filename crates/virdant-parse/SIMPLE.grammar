@@ -1,5 +1,15 @@
 //> A small calculator grammar, in the EBNF-ish style of GRAMMAR.txt.
 //
+token Nat;
+
+token "+";
+token "-";
+token "*";
+token "/";
+token "(";
+token ")";
+token ";";
+
 Calc :=
     Expr
   | (Expr ";")+;
@@ -21,5 +31,3 @@ Factor :=
 Primary :=
       Nat
     | "(" Expr ")";
-
-Nat := "Nat";

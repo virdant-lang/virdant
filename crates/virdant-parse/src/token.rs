@@ -183,7 +183,6 @@ impl std::fmt::Display for Token {
 
 pub struct Lexer<'input> {
     token_stream: SpannedIter<'input, Token>,
-    source: &'input Source,
     diagnostics: Vec<Diagnostic>,
 }
 
@@ -205,7 +204,6 @@ impl<'input> Iterator for Lexer<'input> {
                 let token = match token {
                     Ok(token) => token,
                     Err(TokenError) => {
-                        let text = self.source.text()[span.start..span.end].to_owned();
                         let diagnostic = Diagnostic;
                         self.diagnostics.push(diagnostic);
                         Token::Error
@@ -219,7 +217,6 @@ impl<'input> Iterator for Lexer<'input> {
 pub fn tokenize<'input>(source: &'input Source) -> Lexer<'input> {
     Lexer {
         token_stream: Token::lexer(source.text().as_bytes()).spanned(),
-        source,
         diagnostics: vec![],
     }
 }

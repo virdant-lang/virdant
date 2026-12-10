@@ -2,8 +2,10 @@ use bstr::BStr;
 use bstr::ByteSlice;
 
 use clap::Parser;
+use serde_json::json;
 
 use virdant_parse::common::source::Source;
+use virdant_parse::common::source::SourceOffset;
 use virdant_parse::package::PackageId;
 use virdant_parse::token::Token;
 use virdant_parse::token::tokenize;
@@ -21,6 +23,10 @@ enum Command {
         path: String,
         #[arg(long)]
         color: bool,
+        #[arg(long)]
+        json: bool,
+        #[arg(long)]
+        strip_comments: bool,
     },
     Grammar {
         path: String,
@@ -64,14 +70,17 @@ fn main() {
                 }
             }
         }
-        Command::Tokenize { path, color } => {
+        Command::Tokenize { path, color, json, strip_comments } => {
             let (_name, text) = Source::load_file(&path);
             let source = Source::new(PackageId::new(0), text);
             let mut lexer = tokenize(&source);
-            if color {
-                tokenize_color(&source, &mut lexer);
+            let tokens = collect_tokens(&mut lexer, strip_comments);
+            if json {
+                tokenize_json(&source, &tokens);
+            } else if color {
+                tokenize_color(&source, &tokens);
             } else {
-                tokenize_list(&source, &mut lexer);
+                tokenize_list(&source, &tokens);
             }
             let diagnostics = lexer.take_diagnostics();
             if !diagnostics.is_empty() {
@@ -82,25 +91,57 @@ fn main() {
     }
 }
 
-fn tokenize_list(source: &Source, lexer: &mut virdant_parse::token::Lexer) {
-    for item in lexer.by_ref() {
-        match item {
-            Ok((start, token, end)) => {
-                let text = BStr::new(&source.text()[start.0 as usize..end.0 as usize]);
-                println!("{:?} {}..{} \x1b[90m{}\x1b[0m", token, start.0, end.0, text);
-            }
-            Err(error) => eprintln!("{:?}", error),
-        }
+fn line_col(source: &Source, offset: usize) -> (usize, usize) {
+    let text = &source.text()[..offset];
+    let line = text.iter().filter(|&&byte| byte == b'\n').count() + 1;
+    let line_start = text.rfind(b"\n").map_or(0, |index| index + 1);
+    (line, offset - line_start + 1)
+}
+
+fn collect_tokens(
+    lexer: &mut virdant_parse::token::Lexer,
+    strip_comments: bool,
+) -> Vec<(SourceOffset, Token, SourceOffset)> {
+    lexer
+        .by_ref()
+        .filter_map(|item| item.ok())
+        .filter(|(_, token, _)| {
+            !(strip_comments && matches!(token, Token::Comment | Token::DocComment | Token::DocBang))
+        })
+        .collect()
+}
+
+fn tokenize_json(source: &Source, tokens: &[(SourceOffset, Token, SourceOffset)]) {
+    let tokens = tokens
+        .iter()
+        .map(|&(start, token, end)| {
+            let start = start.0 as usize;
+            let end = end.0 as usize;
+            let text = source.text()[start..end].to_str_lossy().into_owned();
+            let (line, column) = line_col(source, start);
+            json!({
+                "kind": format!("{token:?}"),
+                "text": text,
+                "length": end - start,
+                "offset": start,
+                "linecol": [line, column],
+            })
+        })
+        .collect::<Vec<_>>();
+    println!("{}", serde_json::to_string_pretty(&tokens).unwrap());
+}
+
+fn tokenize_list(source: &Source, tokens: &[(SourceOffset, Token, SourceOffset)]) {
+    for &(start, token, end) in tokens {
+        let text = BStr::new(&source.text()[start.0 as usize..end.0 as usize]);
+        println!("{:?} {}..{} \x1b[90m{}\x1b[0m", token, start.0, end.0, text);
     }
 }
 
-fn tokenize_color(source: &Source, lexer: &mut virdant_parse::token::Lexer) {
+fn tokenize_color(source: &Source, tokens: &[(SourceOffset, Token, SourceOffset)]) {
     let text = source.text();
     let mut cursor = 0usize;
-    for item in lexer.by_ref() {
-        let Ok((start, token, end)) = item else {
-            continue;
-        };
+    for &(start, token, end) in tokens {
         let start = start.0 as usize;
         let end = end.0 as usize;
         print!("{}", &text[cursor..start]);

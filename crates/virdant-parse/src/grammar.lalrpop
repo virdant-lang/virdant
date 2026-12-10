@@ -1,8 +1,11 @@
 use crate::grammar::Alternative;
+use crate::grammar::Atom;
 use crate::grammar::Grammar;
 use crate::grammar::Item;
 use crate::grammar::Rule;
 use crate::grammar::Suffix;
+use crate::grammar::TokenDecl;
+use crate::grammar::TokenDeclKind;
 use crate::grammar::Tok;
 
 grammar;
@@ -14,6 +17,7 @@ extern {
         Ident => Tok::Ident(<String>),
         Str => Tok::Str(<String>),
 
+        "token" => Tok::TokenKw,
         ":=" => Tok::Assign,
         "|" => Tok::Pipe,
         "?" => Tok::Question,
@@ -26,7 +30,19 @@ extern {
 }
 
 pub Grammar: Grammar = {
-    <rules:Rule*> => Grammar { rules },
+    <tokens:TokenDecl*> <rules:Rule*> => Grammar { tokens, rules },
+}
+
+pub TokenDecl: TokenDecl = {
+    <l:@L> "token" <kind:TokenDeclKind> ";" <r:@R> => TokenDecl {
+        kind,
+        span: (l, r),
+    },
+}
+
+pub TokenDeclKind: TokenDeclKind = {
+    <name:Ident> => TokenDeclKind::Kind(name),
+    <text:Str> => TokenDeclKind::Literal(text),
 }
 
 pub Rule: Rule = {
@@ -45,26 +61,25 @@ pub Alternatives: Vec<Alternative> = {
 }
 
 pub Alternative: Alternative = {
-    <items:Item+> => Alternative(items),
+    <atoms:Atom+> => Alternative(atoms),
 }
 
-pub Item: Item = {
-    <atom:Atom> <suffix:Suffix?> => match suffix {
-        Some(Suffix::Opt) => Item::Opt(Box::new(atom)),
-        Some(Suffix::Star) => Item::Star(Box::new(atom)),
-        Some(Suffix::Plus) => Item::Plus(Box::new(atom)),
-        None => atom,
+pub Atom: Atom = {
+    <l:@L> <item:AtomItem> <suffix:Suffix?> <r:@R> => Atom {
+        item,
+        suffix,
+        span: (l, r),
     },
+}
+
+pub AtomItem: Item = {
+    <text:Str> => Item::T(text),
+    <name:Ident> => Item::Nt(name),
+    "(" <atoms:Atom+> ")" => Item::Group(atoms),
 }
 
 pub Suffix: Suffix = {
     "?" => Suffix::Opt,
     "*" => Suffix::Star,
     "+" => Suffix::Plus,
-}
-
-pub Atom: Item = {
-    <text:Str> => Item::T(text),
-    <name:Ident> => Item::Nt(name),
-    "(" <items:Item+> ")" => Item::Group(items),
 }

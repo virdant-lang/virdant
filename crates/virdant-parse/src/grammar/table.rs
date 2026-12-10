@@ -10,8 +10,10 @@ use lalrpop::{
     Session, Symbol, Token, Tls, build_states, normalize, parse_grammar,
 };
 
+use crate::grammar::Atom;
 use crate::grammar::Grammar;
 use crate::grammar::Item as GrammarItem;
+use crate::grammar::Suffix;
 
 pub fn render_table(grammar: &Grammar) -> Result<String, String> {
     let tables = build_tables(grammar)?;
@@ -561,6 +563,11 @@ fn sort_tokens(tokens: &mut [String]) {
 }
 
 fn to_lalrpop_text(grammar: &Grammar) -> String {
+    let token_names: BTreeSet<&str> = grammar
+        .tokens
+        .iter()
+        .map(|decl| decl.kind.text())
+        .collect();
     let mut text = String::new();
     text.push_str("grammar;\n");
     for (rule_index, rule) in grammar.rules.iter().enumerate() {
@@ -572,7 +579,11 @@ fn to_lalrpop_text(grammar: &Grammar) -> String {
         text.push_str(": () = {");
         for alternative in &rule.alternatives {
             text.push_str("\n    ");
-            let symbols: Vec<String> = alternative.0.iter().map(render_grammar_item).collect();
+            let symbols: Vec<String> = alternative
+                .0
+                .iter()
+                .map(|atom| render_atom(atom, &token_names))
+                .collect();
             text.push_str(&symbols.join(" "));
             text.push_str(" => (),");
         }
@@ -581,17 +592,27 @@ fn to_lalrpop_text(grammar: &Grammar) -> String {
     text
 }
 
-fn render_grammar_item(item: &GrammarItem) -> String {
-    match item {
+fn render_atom(atom: &Atom, token_names: &BTreeSet<&str>) -> String {
+    let base = match &atom.item {
         GrammarItem::T(text) => format!("\"{}\"", escape_terminal(text)),
-        GrammarItem::Nt(name) => name.clone(),
-        GrammarItem::Opt(inner) => format!("{}?", render_grammar_item(inner)),
-        GrammarItem::Star(inner) => format!("{}*", render_grammar_item(inner)),
-        GrammarItem::Plus(inner) => format!("{}+", render_grammar_item(inner)),
-        GrammarItem::Group(items) => {
-            let symbols: Vec<String> = items.iter().map(render_grammar_item).collect();
+        GrammarItem::Nt(name) => {
+            if token_names.contains(name.as_str()) {
+                format!("\"{}\"", escape_terminal(name))
+            } else {
+                name.clone()
+            }
+        }
+        GrammarItem::Group(atoms) => {
+            let symbols: Vec<String> =
+                atoms.iter().map(|atom| render_atom(atom, token_names)).collect();
             format!("({})", symbols.join(" "))
         }
+    };
+    match atom.suffix {
+        Some(Suffix::Opt) => format!("{base}?"),
+        Some(Suffix::Star) => format!("{base}*"),
+        Some(Suffix::Plus) => format!("{base}+"),
+        None => base,
     }
 }
 
