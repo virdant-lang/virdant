@@ -7,6 +7,10 @@ edition = "2024"
 name = "parse-watch"
 path = "src/bin/parse-watch.rs"
 
+[[bin]]
+name = "parse-all"
+path = "src/bin/parse-all.rs"
+
 [dependencies]
 bstr = "1.14.0"
 clap = { version = "4.5.46", features = ["derive"] }

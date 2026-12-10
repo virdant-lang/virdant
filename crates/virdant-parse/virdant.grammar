@@ -93,7 +93,7 @@ token "wire";
 token "with";
 
 Package :=
-    DocBang? PackageStmt*;
+    DocBang* PackageStmt*;
 
 PackageStmt :=
       PackageImport
@@ -185,10 +185,7 @@ ModDefStmt :=
     | DocComment* Annotations "forward" "socket" Ident "of" Ofness GenericsParams? ItBlock? WhereClause?
     | DocComment* Annotations "forward" "socket" Ident "of" Ofness GenericsParams? WhereClause ItBlock
     | DocComment* Annotations "reverse" "socket" Ident "of" Ofness GenericsParams? ItBlock? WhereClause?
-    | DocComment* Annotations "reverse" "socket" Ident "of" Ofness GenericsParams? WhereClause ItBlock
-    | If
-    | Match
-    | Let;
+    | DocComment* Annotations "reverse" "socket" Ident "of" Ofness GenericsParams? WhereClause ItBlock;
 
 ComponentKind :=
       "incoming"
@@ -232,12 +229,7 @@ WhereClauseItem := Path DependsonList;
 
 MemoryBlock := "{" MemoryBlockStmt* "}";
 
-MemoryBlockStmt :=
-      DriverStmt
-    | If
-    | Match
-    | Let
-    | "on" Expr "{" ModDefStmt* "}";
+MemoryBlockStmt := DriverStmt;
 
 If := "if" "{" IfArm* "}";
 
@@ -278,8 +270,9 @@ Pat :=
     | "?";
 
 PatList :=
-      (Pat ",")+ Pat ","?
-    | Pat ","?;
+      Pat "," PatList
+    | Pat
+    | ;
 
 Expr :=
       If
@@ -320,12 +313,11 @@ ArmBlockAscription :=
     | ArmBlockPrimary;
 
 ArmBlockPrimary :=
-      Ofness "(" ArgList? ")"
+      Ident ("::" Ident)? "(" ArgList? ")"
     | ArmBlockPrimary "->" Ident
     | ArmBlockPrimary "[" "dyn" Expr "]"
     | ArmBlockPrimary "[" Index "]"
     | ArmBlockPrimary "[" Index ".." Index "]"
-    | "@" Ident "(" ArgList? ")"
     | ArmBlockAtom;
 
 ArmBlockAtom :=
@@ -335,8 +327,10 @@ ArmBlockAtom :=
 ExprStruct := "$" "{" AssignList "}";
 
 AssignList :=
-      (Assign ",")* Assign ","?
-    | Expr ","?;
+      Assign "," AssignList
+    | Assign
+    | Expr ","?
+    | ;
 
 Assign := Ident "=" Expr;
 
@@ -392,11 +386,12 @@ ExprAscription :=
     | ExprPrimary;
 
 ExprPrimary :=
-      Ofness "(" ArgList? ")"
+      Ident ("::" Ident)? "(" ArgList? ")"
     | ExprPrimary "->" Ident
     | ExprPrimary "[" "dyn" Expr "]"
     | ExprPrimary "[" Index "]"
     | ExprPrimary "[" Index ".." Index "]"
+    | "@" Ident
     | "@" Ident "(" ArgList? ")"
     | ExprAtom;
 
@@ -411,7 +406,6 @@ ExprAtomOther :=
     | BitLit
     | Str
     | "#" Ident
-    | "@" Ident
     | "?"
     | "dontcare"
     | "(" Expr ")";

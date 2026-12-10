@@ -1,19 +1,24 @@
-use std::collections::BTreeMap;
 use std::collections::VecDeque;
 use std::io::IsTerminal;
 use std::io::Read;
 use std::io::Write;
-use std::path::Path;
 use std::process::Command;
 
-use bstr::BStr;
-use bstr::ByteSlice;
-use serde::Deserialize;
-
 use virdant_parse::common::source::Source;
+use virdant_parse::grammar::driver;
+use virdant_parse::grammar::driver::build_stream;
+use virdant_parse::grammar::driver::StackEntry;
+use virdant_parse::grammar::driver::StepAction;
+use virdant_parse::grammar::driver::StepOutcome;
+use virdant_parse::grammar::driver::StreamItem;
+use virdant_parse::grammar::table::Cell;
+use virdant_parse::grammar::table::ItemData;
+use virdant_parse::grammar::table::ProductionData;
+use virdant_parse::grammar::table::render_symbol;
+use virdant_parse::grammar::table::StateData;
+use virdant_parse::grammar::table::Table;
 use virdant_parse::package::PackageId;
 use virdant_parse::token::Token;
-use virdant_parse::token::tokenize;
 
 const RESET: &str = "\x1b[0m";
 const DIM: &str = "\x1b[2m";
@@ -21,104 +26,6 @@ const BOLD: &str = "\x1b[1m";
 const NODE_COLOR: &str = "\x1b[1;38;5;51;48;5;23m";
 const YELLOW: &str = "\x1b[1;38;5;11m";
 const ERROR_COLOR: &str = "\x1b[1;38;5;231;48;5;124m";
-
-#[derive(Deserialize)]
-struct Tables {
-    productions: Vec<ProductionData>,
-    tables: Vec<TableData>,
-}
-
-#[derive(Deserialize)]
-struct TableData {
-    states: Vec<StateData>,
-}
-
-#[derive(Deserialize)]
-struct ProductionData {
-    lhs: Name,
-    rhs: Vec<SymbolData>,
-}
-
-#[derive(Deserialize)]
-struct StateData {
-    actions: BTreeMap<String, Vec<Cell>>,
-    gotos: Vec<GotoData>,
-    items: Vec<ItemData>,
-}
-
-#[derive(Deserialize)]
-struct ItemData {
-    production: usize,
-    dot: usize,
-}
-
-#[derive(Deserialize)]
-struct GotoData {
-    nonterminal: Name,
-    state: usize,
-}
-
-#[derive(Deserialize, Clone, Copy)]
-#[serde(untagged)]
-enum Cell {
-    Shift { shift: usize },
-    Reduce { reduce: usize },
-    #[allow(dead_code)]
-    Accept { accept: bool },
-}
-
-#[derive(Deserialize, Clone)]
-#[serde(untagged)]
-enum Name {
-    Simple(String),
-    Group { symbols: Vec<SymbolData> },
-    Repeat { repeat: String, symbol: Box<SymbolData> },
-}
-
-#[derive(Deserialize, Clone)]
-#[serde(untagged)]
-enum SymbolData {
-    Terminal { terminal: String },
-    Nonterminal { nonterminal: Name },
-}
-
-impl Name {
-    fn display(&self) -> String {
-        match self {
-            Name::Simple(text) => text.clone(),
-            Name::Group { symbols } => {
-                let symbols = symbols.iter().map(render_symbol).collect::<Vec<_>>().join(" ");
-                format!("({symbols})")
-            }
-            Name::Repeat { repeat, symbol } => {
-                format!("{}{repeat}", render_symbol(symbol))
-            }
-        }
-    }
-}
-
-fn render_symbol(symbol: &SymbolData) -> String {
-    match symbol {
-        SymbolData::Terminal { terminal } => terminal.clone(),
-        SymbolData::Nonterminal { nonterminal } => nonterminal.display(),
-    }
-}
-
-#[derive(Clone)]
-struct StreamItem {
-    gap: String,
-    terminal: String,
-    text: String,
-    token: Option<Token>,
-}
-
-#[derive(Clone)]
-struct StackEntry {
-    state: usize,
-    text: String,
-    token: Option<Token>,
-    node: bool,
-}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum LastAction {
@@ -144,19 +51,6 @@ fn underline(text: &str, enabled: bool) -> String {
     } else {
         text.to_string()
     }
-}
-
-fn terminal_name(token: Token, text: &str) -> Option<String> {
-    Some(match token {
-        Token::Ident => "\"Ident\"".to_string(),
-        Token::Nat => "\"Nat\"".to_string(),
-        Token::Word => "\"Word\"".to_string(),
-        Token::Str => "\"Str\"".to_string(),
-        Token::DocComment => "\"DocComment\"".to_string(),
-        Token::DocBang => "\"DocBang\"".to_string(),
-        Token::Comment | Token::SlashStar | Token::StarSlash | Token::Error => return None,
-        _token => format!("\"{text}\""),
-    })
 }
 
 fn color_for(token: Option<&Token>, text: &str) -> &'static str {
@@ -392,6 +286,7 @@ impl Drop for RawMode {
 enum Key {
     Right,
     Left,
+    JumpEnd,
     Restart,
     Quit,
     Other,
@@ -411,6 +306,7 @@ fn read_key() -> std::io::Result<Key> {
     match buffer[0] {
         b'q' | 0x03 => Ok(Key::Quit),
         b'0' => Ok(Key::Restart),
+        b'G' => Ok(Key::JumpEnd),
         b'l' | b'n' | b' ' | 0x0d => Ok(Key::Right),
         0x1b => {
             let mut sequence = [0u8; 2];
@@ -423,37 +319,6 @@ fn read_key() -> std::io::Result<Key> {
         }
         _ => Ok(Key::Other),
     }
-}
-
-fn build_stream(source: &Source) -> Result<VecDeque<StreamItem>, String> {
-    let text = source.text();
-    let mut stream = VecDeque::new();
-    let mut cursor = 0usize;
-    for result in tokenize(source) {
-        let (start, token, end) = result.map_err(|_| "lexical error".to_string())?;
-        let (start, end) = (start.0 as usize, end.0 as usize);
-        let token_text = text[start..end].to_str_lossy().into_owned();
-        if let Some(terminal) = terminal_name(token, &token_text) {
-            stream.push_back(StreamItem {
-                gap: gap_text(text, cursor, start),
-                terminal,
-                text: token_text,
-                token: Some(token),
-            });
-        }
-        cursor = end;
-    }
-    stream.push_back(StreamItem {
-        gap: gap_text(text, cursor, text.len()),
-        terminal: "EOF".to_string(),
-        text: "EOF".to_string(),
-        token: None,
-    });
-    Ok(stream)
-}
-
-fn gap_text(text: &BStr, start: usize, end: usize) -> String {
-    text[start..end].to_str_lossy().into_owned()
 }
 
 fn stream_gap(item: &StreamItem) -> &'static str {
@@ -513,11 +378,11 @@ fn next_move(
     };
     let chosen = cells
         .iter()
-        .find(|cell| matches!(cell, Cell::Shift { .. }))
+        .find(|cell| matches!(cell, Cell::Shift(_)))
         .copied()
         .or_else(|| cells.first().copied());
     let highlighted = match chosen {
-        Some(Cell::Shift { .. }) => state
+        Some(Cell::Shift(_)) => state
             .items
             .iter()
             .enumerate()
@@ -528,7 +393,7 @@ fn next_move(
             })
             .map(|(index, _)| index)
             .collect(),
-        Some(Cell::Reduce { reduce }) => {
+        Some(Cell::Reduce(reduce)) => {
             let length = productions[reduce].rhs.len();
             state
                 .items
@@ -540,7 +405,7 @@ fn next_move(
                 .map(|(index, _)| index)
                 .collect()
         }
-        Some(Cell::Accept { .. }) => state
+        Some(Cell::Accept) => state
             .items
             .iter()
             .enumerate()
@@ -550,9 +415,9 @@ fn next_move(
         None => Vec::new(),
     };
     let next = match chosen {
-        Some(Cell::Shift { shift }) => NextMove::Shift(shift),
-        Some(Cell::Reduce { reduce }) => NextMove::Reduce(reduce),
-        Some(Cell::Accept { .. }) => NextMove::Accept,
+        Some(Cell::Shift(shift)) => NextMove::Shift(shift),
+        Some(Cell::Reduce(reduce)) => NextMove::Reduce(reduce),
+        Some(Cell::Accept) => NextMove::Accept,
         None => NextMove::None,
     };
     (next, highlighted)
@@ -631,99 +496,6 @@ fn render(
     }
 }
 
-enum Outcome {
-    Stepped(String, LastAction),
-    Accepted(String),
-    Failed(String),
-}
-
-fn step(
-    table: &TableData,
-    productions: &[ProductionData],
-    stack: &mut Vec<StackEntry>,
-    stream: &mut VecDeque<StreamItem>,
-) -> Outcome {
-    let state = stack.last().map_or(0, |entry| entry.state);
-    let Some(item) = stream.front() else {
-        return Outcome::Failed("stream exhausted".to_string());
-    };
-    let Some(cells) = table.states[state].actions.get(&item.terminal) else {
-        let stack_text = stack
-            .iter()
-            .map(|entry| if entry.node { format!("«{}»", entry.text) } else { entry.text.clone() })
-            .collect::<Vec<_>>()
-            .join(" ");
-        return Outcome::Failed(format!(
-            "no action for {} in state {} — stack: {stack_text}",
-            item.terminal, state
-        ));
-    };
-    let cell = cells
-        .iter()
-        .find(|cell| matches!(cell, Cell::Shift { .. }))
-        .copied()
-        .or_else(|| cells.first().copied())
-        .unwrap();
-    match cell {
-        Cell::Shift { shift } => {
-            let item = stream.pop_front().unwrap();
-            let description = format!("shift {} → state {}", item.terminal, shift);
-            stack.push(StackEntry {
-                state: shift,
-                text: item.text,
-                token: item.token,
-                node: false,
-            });
-            Outcome::Stepped(description, LastAction::Shift)
-        }
-        Cell::Reduce { reduce } => {
-            let production = &productions[reduce];
-            let count = production.rhs.len();
-            if count > stack.len() {
-                return Outcome::Failed(format!(
-                    "cannot reduce: stack has {} entries, production needs {count}",
-                    stack.len()
-                ));
-            }
-            stack.truncate(stack.len() - count);
-            let lhs = production.lhs.display();
-            let top = stack.last().map_or(0, |entry| entry.state);
-            let goto = table.states[top]
-                .gotos
-                .iter()
-                .find(|goto| goto.nonterminal.display() == lhs)
-                .map(|goto| goto.state);
-            let Some(goto) = goto else {
-                return Outcome::Failed(format!("no goto for {lhs} in state {top}"));
-            };
-            let rhs = if production.rhs.is_empty() {
-                "ε".to_string()
-            } else {
-                production
-                    .rhs
-                    .iter()
-                    .map(render_symbol)
-                    .collect::<Vec<_>>()
-                    .join(" ")
-            };
-            stack.push(StackEntry {
-                state: goto,
-                text: lhs.clone(),
-                token: None,
-                node: true,
-            });
-            let pushes = if count == 0 {
-                format!("push «{lhs}»")
-            } else {
-                format!("pop {count}, push «{lhs}»")
-            };
-            let description = format!("reduce {lhs} ::= {rhs} → {pushes}, goto state {goto}");
-            Outcome::Stepped(description, LastAction::Reduce)
-        }
-        Cell::Accept { .. } => Outcome::Accepted("accept ✓".to_string()),
-    }
-}
-
 fn main() {
     let mut args = std::env::args().skip(1);
     let Some(path) = args.next() else {
@@ -731,30 +503,24 @@ fn main() {
         std::process::exit(1);
     };
 
-    let grammar_path = match args.next() {
-        Some(explicit) => explicit,
-        None => ["virdant.grammar", "crates/virdant-parse/virdant.grammar"]
-            .into_iter()
-            .find(|candidate| Path::new(candidate).exists())
-            .map(|candidate| candidate.to_string())
-            .unwrap_or_else(|| {
-                eprintln!(
-                    "no virdant.grammar found — pass a grammar path as the second argument"
-                );
-                std::process::exit(1);
-            }),
+    let (_grammar_path, grammar) = match driver::load_grammar(args.next()) {
+        Ok(loaded) => loaded,
+        Err(error) => {
+            eprintln!("{error}");
+            std::process::exit(1);
+        }
     };
-    let grammar_text = std::fs::read_to_string(&grammar_path)
-        .map_err(|error| format!("cannot read {grammar_path}: {error}"))
-        .unwrap();
-    let grammar_text = virdant_parse::grammar::parse_grammar(&grammar_text)
-        .map_err(|error| format!("{error}"))
-        .unwrap();
-    let table_json = virdant_parse::grammar::table::render_table_json(&grammar_text)
-        .map_err(|error| format!("{error}"))
-        .unwrap();
-    let tables: Tables = serde_json::from_str(&table_json).unwrap();
-    let table = &tables.tables[0];
+    let tables = match driver::build_tables(&grammar) {
+        Ok(tables) => tables,
+        Err(error) => {
+            eprintln!("{error}");
+            std::process::exit(1);
+        }
+    };
+    let Some(table) = tables.tables.first() else {
+        eprintln!("grammar has no start symbol");
+        std::process::exit(1);
+    };
 
     let (name, text) = Source::load_file(&path);
     let source = Source::new(PackageId::new(0), text);
@@ -795,7 +561,7 @@ fn main() {
             &status,
             true,
         );
-        print!("{DIM}[→] step   [←] undo   [0] restart   [q] quit{RESET}");
+        print!("{DIM}[→] step   [←] undo   [G] end   [0] restart   [q] quit{RESET}");
         let _ = std::io::stdout().flush();
         match read_key() {
             Ok(Key::Right) => {
@@ -810,6 +576,18 @@ fn main() {
                 });
                 status = advance(table, &tables.productions, &mut stack, &mut stream, &mut done);
                 status.step = history.len();
+            }
+            Ok(Key::JumpEnd) => {
+                while !done {
+                    history.push(Snapshot {
+                        stack: stack.clone(),
+                        stream: stream.clone(),
+                        status: status.clone(),
+                        done,
+                    });
+                    status = advance(table, &tables.productions, &mut stack, &mut stream, &mut done);
+                    status.step = history.len();
+                }
             }
             Ok(Key::Left) => {
                 match history.pop() {
@@ -844,24 +622,30 @@ fn main() {
 }
 
 fn advance(
-    table: &TableData,
+    table: &Table,
     productions: &[ProductionData],
     stack: &mut Vec<StackEntry>,
     stream: &mut VecDeque<StreamItem>,
     done: &mut bool,
 ) -> Status {
-    match step(table, productions, stack, stream) {
-        Outcome::Stepped(description, last) => {
+    match driver::step(table, productions, stack, stream) {
+        StepOutcome::Stepped(description, StepAction::Shift) => {
             if std::env::var_os("PARSE_WATCH_TRACE").is_some() {
                 eprintln!("{description}");
             }
-            Status { text: description, color: None, last, step: 0 }
+            Status { text: description, color: None, last: LastAction::Shift, step: 0 }
         }
-        Outcome::Accepted(description) => {
+        StepOutcome::Stepped(description, StepAction::Reduce) => {
+            if std::env::var_os("PARSE_WATCH_TRACE").is_some() {
+                eprintln!("{description}");
+            }
+            Status { text: description, color: None, last: LastAction::Reduce, step: 0 }
+        }
+        StepOutcome::Accepted(description) => {
             *done = true;
             Status { text: description, color: Some(BOLD), last: LastAction::Accept, step: 0 }
         }
-        Outcome::Failed(description) => {
+        StepOutcome::Failed(description) => {
             *done = true;
             Status { text: description, color: Some(ERROR_COLOR), last: LastAction::None, step: 0 }
         }
@@ -869,7 +653,7 @@ fn advance(
 }
 
 fn run_batch(
-    table: &TableData,
+    table: &Table,
     productions: &[ProductionData],
     mut stack: Vec<StackEntry>,
     mut stream: VecDeque<StreamItem>,

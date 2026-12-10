@@ -2,6 +2,7 @@ use std::collections::BTreeSet;
 
 use logos::Logos;
 
+pub mod driver;
 pub mod table;
 
 #[derive(Clone, Debug, PartialEq)]

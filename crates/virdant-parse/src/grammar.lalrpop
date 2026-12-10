@@ -61,7 +61,7 @@ pub Alternatives: Vec<Alternative> = {
 }
 
 pub Alternative: Alternative = {
-    <atoms:Atom+> => Alternative(atoms),
+    <atoms:Atom*> => Alternative(atoms),
 }
 
 pub Atom: Atom = {

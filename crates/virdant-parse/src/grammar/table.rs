@@ -2,6 +2,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::PathBuf;
 use std::rc::Rc;
 
+use serde::Deserialize;
 use serde::Serialize;
 use serde_json::json;
 
@@ -25,49 +26,50 @@ pub fn render_table_json(grammar: &Grammar) -> Result<String, String> {
     serde_json::to_string_pretty(&tables).map_err(|error| format!("{error}"))
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, Deserialize)]
 pub struct Tables {
     pub productions: Vec<ProductionData>,
     pub tables: Vec<Table>,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, Deserialize)]
 pub struct Table {
     pub start: String,
     pub start_production: usize,
     pub terminals: Vec<String>,
     pub states: Vec<StateData>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub conflicts: Vec<ConflictData>,
 }
 
-#[derive(Serialize, Clone)]
+#[derive(Serialize, Deserialize, Clone)]
 pub struct ProductionData {
     pub lhs: Name,
     pub rhs: Vec<SymbolData>,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, Deserialize)]
 pub struct StateData {
     pub items: Vec<ItemData>,
     pub actions: BTreeMap<String, Vec<Cell>>,
     pub gotos: Vec<GotoData>,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, Deserialize)]
 pub struct ItemData {
     pub production: usize,
     pub dot: usize,
+    #[serde(default)]
     pub lookahead: Vec<String>,
 }
 
-#[derive(Serialize, Clone)]
+#[derive(Serialize, Deserialize, Clone)]
 pub struct GotoData {
     pub nonterminal: Name,
     pub state: usize,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, Deserialize)]
 pub struct ConflictData {
     pub state: usize,
     pub lookahead: Vec<String>,
@@ -75,14 +77,14 @@ pub struct ConflictData {
     pub against: Against,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Against {
     Shift { terminal: String, state: usize },
     Reduce { production: usize },
 }
 
-#[derive(Serialize, Clone, PartialEq)]
+#[derive(Serialize, Deserialize, Clone, PartialEq)]
 #[serde(untagged)]
 pub enum Name {
     Simple(String),
@@ -90,7 +92,7 @@ pub enum Name {
     Repeat { repeat: String, symbol: Box<SymbolData> },
 }
 
-#[derive(Serialize, Clone, PartialEq)]
+#[derive(Serialize, Deserialize, Clone, PartialEq)]
 #[serde(untagged)]
 pub enum SymbolData {
     Terminal { terminal: String },
@@ -152,6 +154,25 @@ impl Serialize for Cell {
     }
 }
 
+impl<'de> Deserialize<'de> for Cell {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if value.get("accept").and_then(serde_json::Value::as_bool) == Some(true) {
+            return Ok(Cell::Accept);
+        }
+        if let Some(reduce) = value.get("reduce").and_then(serde_json::Value::as_u64) {
+            return Ok(Cell::Reduce(reduce as usize));
+        }
+        if let Some(shift) = value.get("shift").and_then(serde_json::Value::as_u64) {
+            return Ok(Cell::Shift(shift as usize));
+        }
+        Err(serde::de::Error::custom("invalid parse-table cell"))
+    }
+}
+
 fn build_tables(grammar: &Grammar) -> Result<Tables, String> {
     let text = to_lalrpop_text(grammar);
     let ast = parse_grammar(&text)
@@ -194,7 +215,119 @@ fn build_tables(grammar: &Grammar) -> Result<Tables, String> {
         ));
     }
 
+    let mut conflict_report = String::new();
+    for table in &tables {
+        let reduce_reduce: Vec<&ConflictData> = table
+            .conflicts
+            .iter()
+            .filter(|conflict| matches!(conflict.against, Against::Reduce { .. }))
+            .collect();
+        render_conflicts(&mut conflict_report, &productions, &reduce_reduce);
+    }
+    if !conflict_report.is_empty() {
+        let example = tables
+            .iter()
+            .find_map(|table| {
+                let conflict = table
+                    .conflicts
+                    .iter()
+                    .find(|conflict| matches!(conflict.against, Against::Reduce { .. }))?;
+                let Against::Reduce { production: other_index } = &conflict.against else {
+                    return None;
+                };
+                let stream = example_stream(table, conflict.state)?;
+                let tokens = stream
+                    .iter()
+                    .map(|terminal| render_example_token(terminal))
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                Some(format!(
+                    "example — this input reaches state {} with both reductions possible:\n\n    {tokens} •\n\nin state {}, on any of the lookaheads shown above:\n\n    reduce [{}] {}\n    reduce [{}] {}\n\n",
+                    conflict.state,
+                    conflict.state,
+                    conflict.reduce,
+                    describe_production(&productions[conflict.reduce]),
+                    other_index,
+                    describe_production(&productions[*other_index]),
+                ))
+            })
+            .unwrap_or_default();
+        return Err(format!(
+            "ambiguous grammar — reduce/reduce conflicts are resolved arbitrarily and may misparse:\n{conflict_report}{example}\n"
+        ));
+    }
+
     Ok(Tables { productions, tables })
+}
+
+fn example_stream(table: &Table, target: usize) -> Option<Vec<String>> {
+    #[derive(Clone, Copy, PartialEq)]
+    enum Edge {
+        Shift,
+        Goto,
+    }
+    let mut prev: Vec<Option<(usize, String, Edge)>> = vec![None; table.states.len()];
+    let mut queue = std::collections::VecDeque::new();
+    queue.push_back(0usize);
+    while let Some(state) = queue.pop_front() {
+        if state == target {
+            break;
+        }
+        for (terminal, cells) in &table.states[state].actions {
+            for cell in cells {
+                if let Cell::Shift(next) = cell {
+                    if prev[*next].is_none() && *next != 0 {
+                        prev[*next] = Some((state, terminal.clone(), Edge::Shift));
+                        queue.push_back(*next);
+                    }
+                }
+            }
+        }
+        for goto in &table.states[state].gotos {
+            let label = format!("\u{ab}{}\u{bb}", goto.nonterminal.display());
+            if prev[goto.state].is_none() && goto.state != 0 {
+                prev[goto.state] = Some((state, label, Edge::Goto));
+                queue.push_front(goto.state);
+            }
+        }
+    }
+    if prev.get(target)?.is_none() {
+        return None;
+    }
+    let mut stream = Vec::new();
+    let mut state = target;
+    while let Some((previous, label, _edge)) = &prev[state] {
+        stream.push(label.clone());
+        state = *previous;
+    }
+    stream.reverse();
+    Some(stream)
+}
+
+fn describe_production(production: &ProductionData) -> String {
+    let rhs = production
+        .rhs
+        .iter()
+        .map(render_symbol)
+        .collect::<Vec<_>>()
+        .join(" ");
+    let rhs = if rhs.is_empty() { "ε".to_string() } else { rhs };
+    format!("{} = {rhs}", production.lhs.display())
+}
+
+fn render_example_token(terminal: &str) -> String {
+    if terminal.starts_with('\u{ab}') {
+        return terminal.to_string();
+    }
+    match terminal.trim_matches('"') {
+        "Ident" => "name".to_string(),
+        "Nat" => "0".to_string(),
+        "Word" => "0w".to_string(),
+        "Str" => "\"text\"".to_string(),
+        "DocComment" => "// note".to_string(),
+        "DocBang" => "//> note".to_string(),
+        text => text.to_string(),
+    }
 }
 
 fn build_table(
@@ -353,7 +486,7 @@ fn render_table_text(output: &mut String, tables: &Tables, table: &Table) {
 
     render_matrix(output, table);
     render_item_details(output, &tables.productions, &table.states);
-    render_conflicts(output, &tables.productions, &table.conflicts);
+    render_conflicts(output, &tables.productions, &table.conflicts.iter().collect::<Vec<_>>());
 }
 
 fn render_matrix(output: &mut String, table: &Table) {
@@ -493,7 +626,7 @@ fn render_item(productions: &[ProductionData], item: &ItemData) -> String {
 fn render_conflicts(
     output: &mut String,
     productions: &[ProductionData],
-    conflicts: &[ConflictData],
+    conflicts: &[&ConflictData],
 ) {
     if conflicts.is_empty() {
         return;
