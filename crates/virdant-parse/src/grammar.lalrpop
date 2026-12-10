@@ -30,7 +30,24 @@ extern {
 }
 
 pub Grammar: Grammar = {
-    <tokens:TokenDecl*> <rules:Rule*> => Grammar { tokens, rules },
+    <items:GrammarItem*> => {
+        let mut tokens = Vec::new();
+        let mut rules = Vec::new();
+        for (token, rule) in items {
+            if let Some(token) = token {
+                tokens.push(token);
+            }
+            if let Some(rule) = rule {
+                rules.push(rule);
+            }
+        }
+        Grammar { tokens, rules }
+    },
+}
+
+GrammarItem: (Option<TokenDecl>, Option<Rule>) = {
+    <token:TokenDecl> => (Some(token), None),
+    <rule:Rule> => (None, Some(rule)),
 }
 
 pub TokenDecl: TokenDecl = {

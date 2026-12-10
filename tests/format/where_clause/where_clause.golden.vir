@@ -23,8 +23,8 @@ mod Messy {
         it.tag   := inp.data
     }
     reverse socket inp of Chan
+        where it.ready dependson out.ready
     {
         it.ready := out.ready
     }
-    where it.ready dependson out.ready
 }

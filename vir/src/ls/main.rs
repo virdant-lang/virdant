@@ -1672,12 +1672,33 @@ fn resolve_location(dir: &Path, location: &str) -> CliResult<(Project, Option<Pa
     Ok((project, package, linecol))
 }
 
+fn print_json(value: serde_json::Value) {
+    println!("{}", canonical_json(value));
+}
+
+fn canonical_json(value: serde_json::Value) -> serde_json::Value {
+    match value {
+        serde_json::Value::Object(map) => {
+            let mut entries: Vec<(String, serde_json::Value)> = map
+                .into_iter()
+                .map(|(key, value)| (key, canonical_json(value)))
+                .collect();
+            entries.sort_by(|a, b| a.0.cmp(&b.0));
+            serde_json::Value::Object(entries.into_iter().collect())
+        }
+        serde_json::Value::Array(values) => {
+            serde_json::Value::Array(values.into_iter().map(canonical_json).collect())
+        }
+        other => other,
+    }
+}
+
 fn run_hover(dir: &Path, location: &str, json: bool) -> CliResult<()> {
     let (project, package, linecol) = resolve_location(dir, location)?;
 
     let Some(package) = package else {
         if json {
-            println!("{}", json!({ "found": false }));
+            print_json(json!({ "found": false }));
         } else {
             println!("No package found for {location} in {}", dir.display());
         }
@@ -1686,7 +1707,7 @@ fn run_hover(dir: &Path, location: &str, json: bool) -> CliResult<()> {
 
     let Some(hover) = queries::hover_at(&project.db, package, linecol) else {
         if json {
-            println!("{}", json!({ "found": false }));
+            print_json(json!({ "found": false }));
         } else {
             println!("No node at {location}");
         }
@@ -1704,7 +1725,7 @@ fn run_hover(dir: &Path, location: &str, json: bool) -> CliResult<()> {
         if let Some(typ) = hover.typof_source {
             value["type"] = json!(typ);
         }
-        println!("{value}");
+        print_json(value);
     } else {
         println!("Spelling : {}", hover.spelling);
         println!("Summary  : {}", hover.summary);
@@ -1753,7 +1774,7 @@ fn run_definition(dir: &Path, target: &str, json: bool) -> CliResult<()> {
 
     let found = !definitions.is_empty();
     if json {
-        println!("{}", json!({ "found": found, "ambiguous": ambiguous, "definitions": definitions }));
+        print_json(json!({ "found": found, "ambiguous": ambiguous, "definitions": definitions }));
     } else if definitions.is_empty() {
         println!("No definition found for {target}");
     } else {
@@ -1797,7 +1818,7 @@ fn run_references(dir: &Path, target: &str, json: bool) -> CliResult<()> {
     };
 
     if json {
-        println!("{}", json!({ "found": found, "ambiguous": ambiguous, "references": references }));
+        print_json(json!({ "found": found, "ambiguous": ambiguous, "references": references }));
     } else if !found && ambiguous {
         println!("Ambiguous name {target}");
     } else if references.is_empty() {
@@ -1820,7 +1841,7 @@ fn run_diagnostics(dir: &Path, json: bool) -> CliResult<()> {
             value["message"] = json!(diag.message);
             value
         }).collect();
-        println!("{}", json!(diagnostics));
+        print_json(json!(diagnostics));
     } else {
         for diag in &diagnostics {
             let packages = project.db.get_packages();
@@ -1865,7 +1886,7 @@ fn run_symbols(dir: &Path, package: Option<&str>, json: bool) -> CliResult<()> {
             value["package"] = json!(project.db.get_packages().name(symbol.package).to_str_lossy());
             value
         }).collect();
-        println!("{}", json!(symbols));
+        print_json(json!(symbols));
     } else {
         for symbol in &symbols {
             let packages = project.db.get_packages();
@@ -1887,7 +1908,7 @@ fn run_components(dir: &Path, moddef: &str, json: bool) -> CliResult<()> {
                 .map(|symbol| symbol.fqn().to_str_lossy().into_owned())
                 .collect();
             if json {
-                println!("{}", json!({ "found": false, "ambiguous": names, "components": [] }));
+                print_json(json!({ "found": false, "ambiguous": names, "components": [] }));
             } else {
                 println!("Ambiguous name {moddef}: {}", names.join(", "));
             }
@@ -1895,7 +1916,7 @@ fn run_components(dir: &Path, moddef: &str, json: bool) -> CliResult<()> {
         }
         NameResolution::NotFound => {
             if json {
-                println!("{}", json!({ "found": false, "components": [] }));
+                print_json(json!({ "found": false, "components": [] }));
             } else {
                 println!("No item named {moddef} in {}", dir.display());
             }
@@ -1906,7 +1927,7 @@ fn run_components(dir: &Path, moddef: &str, json: bool) -> CliResult<()> {
     if !matches!(symbol.kind(), virdant::analysis::symbols::SymbolKind::ModDef | virdant::analysis::symbols::SymbolKind::Platform) {
         let fqn = symbol.fqn().to_str_lossy();
         if json {
-            println!("{}", json!({ "found": false, "components": [], "error": format!("{fqn} is not a module or platform") }));
+            print_json(json!({ "found": false, "components": [], "error": format!("{fqn} is not a module or platform") }));
         } else {
             println!("{fqn} is not a module or platform");
         }
@@ -1923,7 +1944,7 @@ fn run_components(dir: &Path, moddef: &str, json: bool) -> CliResult<()> {
                 "synthetic": component.synthetic,
             })
         }).collect();
-        println!("{}", json!({ "found": true, "moddef": symbol.fqn().to_str_lossy(), "components": components }));
+        print_json(json!({ "found": true, "moddef": symbol.fqn().to_str_lossy(), "components": components }));
     } else {
         println!("Components of {}:", symbol.fqn().to_str_lossy());
         for component in &components {
@@ -1940,7 +1961,7 @@ fn run_type_of(dir: &Path, location: &str, json: bool) -> CliResult<()> {
     let (project, package, linecol) = resolve_location(dir, location)?;
     let Some(package) = package else {
         if json {
-            println!("{}", json!({ "found": false }));
+            print_json(json!({ "found": false }));
         } else {
             println!("No package found for {location} in {}", dir.display());
         }
@@ -1949,7 +1970,7 @@ fn run_type_of(dir: &Path, location: &str, json: bool) -> CliResult<()> {
 
     let Some(info) = queries::typeof_at(&project.db, package, linecol) else {
         if json {
-            println!("{}", json!({ "found": false }));
+            print_json(json!({ "found": false }));
         } else {
             println!("No node at {location}");
         }
@@ -1959,7 +1980,7 @@ fn run_type_of(dir: &Path, location: &str, json: bool) -> CliResult<()> {
     match info.typ {
         Some(typ) => {
             if json {
-                println!("{}", json!({ "found": true, "type": typ }));
+                print_json(json!({ "found": true, "type": typ }));
             } else {
                 println!("Type of {location}: {typ}");
             }
@@ -1967,7 +1988,7 @@ fn run_type_of(dir: &Path, location: &str, json: bool) -> CliResult<()> {
         None => {
             let error = info.error.unwrap_or_default();
             if json {
-                println!("{}", json!({ "found": false, "error": error }));
+                print_json(json!({ "found": false, "error": error }));
             } else {
                 println!("No type at {location}: {error}");
             }
@@ -1988,7 +2009,7 @@ fn run_text(dir: &Path, fqn: &str, json: bool) -> CliResult<()> {
         if let Some(package) = packages.id(BString::from(fqn.as_bytes()).as_bstr()) {
             let text = project.db.get_source(package).text().to_str_lossy().into_owned();
             if json {
-                println!("{}", json!({ "found": true, "fqn": fqn, "text": text }));
+                print_json(json!({ "found": true, "fqn": fqn, "text": text }));
             } else {
                 println!("{}", text.trim_end_matches('\n'));
             }
@@ -2008,7 +2029,7 @@ fn run_text(dir: &Path, fqn: &str, json: bool) -> CliResult<()> {
             let span = Span::new(LineCol::new(span.start().line(), 1), span.end());
             let text = parsing.text(span).to_str_lossy().into_owned();
             if json {
-                println!("{}", json!({ "found": true, "fqn": symbol.fqn().to_str_lossy(), "text": text }));
+                print_json(json!({ "found": true, "fqn": symbol.fqn().to_str_lossy(), "text": text }));
             } else {
                 println!("{}", text.trim_end_matches('\n'));
             }
@@ -2018,14 +2039,14 @@ fn run_text(dir: &Path, fqn: &str, json: bool) -> CliResult<()> {
                 .map(|symbol| symbol.fqn().to_str_lossy().into_owned())
                 .collect();
             if json {
-                println!("{}", json!({ "found": false, "ambiguous": names }));
+                print_json(json!({ "found": false, "ambiguous": names }));
             } else {
                 println!("Ambiguous name {fqn}: {}", names.join(", "));
             }
         }
         NameResolution::NotFound => {
             if json {
-                println!("{}", json!({ "found": false }));
+                print_json(json!({ "found": false }));
             } else {
                 println!("No package, item, or slot named {fqn} in {}", dir.display());
             }
