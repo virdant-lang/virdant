@@ -80,8 +80,7 @@ EnumDef :=
     "}";
 
 EnumDefStmt :=
-      DocComment* Annotation* Ident "=" Expr
-    | DocComment* Annotation* Ident;
+      DocComment* Annotation* Ident ("=" Expr)?;
 
 BuiltinDef :=
     DocComment*

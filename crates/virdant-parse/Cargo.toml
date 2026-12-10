@@ -4,6 +4,10 @@ version = "0.1.0"
 edition = "2024"
 
 [[bin]]
+name = "grammar-summary"
+path = "src/bin/grammar-summary.rs"
+
+[[bin]]
 name = "parse-watch"
 path = "src/bin/parse-watch.rs"
 

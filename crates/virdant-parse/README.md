@@ -16,6 +16,14 @@ the real grammar.
   and include an example ambiguous token stream; shift/reduce conflicts are
   tolerated and resolved shift-first.
 
+### `grammar-summary`
+    grammar-summary [--grammar PATH]
+One-page summary of a grammar: symbol, production, state, item, action, and
+conflict counts for the LR(1) table, without printing the table itself.
+Symbols and productions are given as totals with breakdowns — written vs
+synthetic nonterminals, and productions expanded from written alternatives
+vs synthetic helper productions (inline `?`/`*`/`+` flattening and groups).
+
 ### `parse-all`
     parse-all [--grammar PATH] <file.vir>...
 Parses files through the table and reports each failure with the offending
