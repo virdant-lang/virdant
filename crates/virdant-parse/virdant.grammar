@@ -113,9 +113,7 @@ SocketDir :=
     | "reverse";
 
 ComponentKind :=
-      "outgoing"
-    | "outgoing" "wire"
-    | "outgoing" "reg"
+      "outgoing" ("wire" | "reg")?
     | "incoming"
     | "wire"
     | "reg"

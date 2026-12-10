@@ -52,7 +52,7 @@ pub struct Atom {
 pub enum Item {
     T(String),
     Nt(String),
-    Group(Vec<Atom>),
+    Group(Vec<Alternative>),
 }
 
 #[derive(Copy, Clone, Debug, PartialEq)]
@@ -255,9 +255,24 @@ impl Grammar {
                     });
                 }
             }
-            Item::Group(atoms) => {
-                for atom in atoms {
-                    self.validate_atom(atom, source, rule_name, declared, kind_names, rule_names)?;
+            Item::Group(alternatives) => {
+                if alternatives.iter().any(|alternative| alternative.0.is_empty()) {
+                    return Err(GrammarError {
+                        line: line_of(source, atom.span.0),
+                        message: format!("empty alternative in group in rule {rule_name:?}"),
+                    });
+                }
+                for alternative in alternatives {
+                    for atom in &alternative.0 {
+                        self.validate_atom(
+                            atom,
+                            source,
+                            rule_name,
+                            declared,
+                            kind_names,
+                            rule_names,
+                        )?;
+                    }
                 }
             }
         }

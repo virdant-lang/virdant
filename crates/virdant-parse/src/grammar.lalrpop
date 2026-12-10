@@ -92,7 +92,7 @@ pub Atom: Atom = {
 pub AtomItem: Item = {
     <text:Str> => Item::T(text),
     <name:Ident> => Item::Nt(name),
-    "(" <atoms:Atom+> ")" => Item::Group(atoms),
+    "(" <alts:Alternatives> ")" => Item::Group(alts),
 }
 
 pub Suffix: Suffix = {

@@ -11,8 +11,10 @@ use lalrpop::{
     Session, Symbol, Token, Tls, build_states, normalize, parse_grammar,
 };
 
+use crate::grammar::Alternative;
 use crate::grammar::Atom;
 use crate::grammar::Grammar;
+use crate::grammar::Rule;
 use crate::grammar::Item as GrammarItem;
 use crate::grammar::Suffix;
 
@@ -175,8 +177,9 @@ impl<'de> Deserialize<'de> for Cell {
 
 fn build_tables(grammar: &Grammar) -> Result<Tables, String> {
     let text = to_lalrpop_text(grammar);
-    let ast = parse_grammar(&text)
-        .map_err(|error| format!("lalrpop failed to parse the grammar: {error:?}"))?;
+    let ast = parse_grammar(&text).map_err(|error| {
+        format!("lalrpop failed to parse the grammar: {error:?}\n\n{text}")
+    })?;
 
     let session = Session::new();
 
@@ -695,12 +698,39 @@ fn sort_tokens(tokens: &mut [String]) {
     });
 }
 
+struct HiddenAllocator {
+    used: BTreeSet<String>,
+    next: usize,
+}
+
+impl HiddenAllocator {
+    fn new(rules: &[Rule]) -> HiddenAllocator {
+        let mut used = BTreeSet::new();
+        for rule in rules {
+            used.insert(rule.name.clone());
+        }
+        HiddenAllocator { used, next: 0 }
+    }
+
+    fn allocate(&mut self) -> String {
+        loop {
+            let name = format!("__G{}", self.next);
+            self.next += 1;
+            if self.used.insert(name.clone()) {
+                return name;
+            }
+        }
+    }
+}
+
 fn to_lalrpop_text(grammar: &Grammar) -> String {
     let token_names: BTreeSet<&str> = grammar
         .tokens
         .iter()
         .map(|decl| decl.kind.text())
         .collect();
+    let mut allocator = HiddenAllocator::new(&grammar.rules);
+    let mut hidden: Vec<(String, Vec<Alternative>)> = Vec::new();
     let mut text = String::new();
     text.push_str("grammar;\n");
     for (rule_index, rule) in grammar.rules.iter().enumerate() {
@@ -715,17 +745,47 @@ fn to_lalrpop_text(grammar: &Grammar) -> String {
             let symbols: Vec<String> = alternative
                 .0
                 .iter()
-                .map(|atom| render_atom(atom, &token_names))
+                .map(|atom| {
+                    render_atom(atom, &token_names, &mut hidden, &mut allocator)
+                })
                 .collect();
             text.push_str(&symbols.join(" "));
             text.push_str(" => (),");
         }
         text.push_str("\n};\n");
     }
+    let mut definitions = String::new();
+    let mut index = 0usize;
+    while index < hidden.len() {
+        let (name, alternatives) = hidden[index].clone();
+        index += 1;
+        definitions.push('\n');
+        definitions.push_str(&name);
+        definitions.push_str(": () = {");
+        for alternative in &alternatives {
+            definitions.push_str("\n      ");
+            let symbols: Vec<String> = alternative
+                .0
+                .iter()
+                .map(|atom| {
+                    render_atom(atom, &token_names, &mut hidden, &mut allocator)
+                })
+                .collect();
+            definitions.push_str(&symbols.join(" "));
+            definitions.push_str(" => (),");
+        }
+        definitions.push_str("\n};\n");
+    }
+    text.push_str(&definitions);
     text
 }
 
-fn render_atom(atom: &Atom, token_names: &BTreeSet<&str>) -> String {
+fn render_atom(
+    atom: &Atom,
+    token_names: &BTreeSet<&str>,
+    hidden: &mut Vec<(String, Vec<Alternative>)>,
+    allocator: &mut HiddenAllocator,
+) -> String {
     let base = match &atom.item {
         GrammarItem::T(text) => format!("\"{}\"", escape_terminal(text)),
         GrammarItem::Nt(name) => {
@@ -735,10 +795,19 @@ fn render_atom(atom: &Atom, token_names: &BTreeSet<&str>) -> String {
                 name.clone()
             }
         }
-        GrammarItem::Group(atoms) => {
-            let symbols: Vec<String> =
-                atoms.iter().map(|atom| render_atom(atom, token_names)).collect();
-            format!("({})", symbols.join(" "))
+        GrammarItem::Group(alternatives) => {
+            if alternatives.len() == 1 {
+                let symbols: Vec<String> = alternatives[0]
+                    .0
+                    .iter()
+                    .map(|atom| render_atom(atom, token_names, hidden, allocator))
+                    .collect();
+                format!("({})", symbols.join(" "))
+            } else {
+                let name = allocator.allocate();
+                hidden.push((name.clone(), alternatives.clone()));
+                name
+            }
         }
     };
     match atom.suffix {
