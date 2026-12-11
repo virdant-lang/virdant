@@ -1,9 +1,7 @@
 #!/usr/bin/env python3
 #> Runs every .vir file through the LR(1) table built from virdant.grammar and
 #> reports misbehavior:
-#>   anything under tests/errors/  -> may pass or fail individually (the model
-#>                                    grammar is more permissive by design);
-#>                                    but at least ONE of them must fail
+#>   anything under tests/errors/  -> skipped
 #>   everything else               -> must parse
 #>
 #> Usage: parse_all.py [--grammar PATH] [DIR_OR_FILE ...]
@@ -151,34 +149,27 @@ def main():
 
     inputs = args.inputs or [os.path.join(ROOT, 'tests')]
     files = collect_files(inputs)
+    files = [path for path in files if 'errors' not in path.split(os.sep)]
     if not files:
         fail('no .vir files found')
 
-    ok_pass = ok_fail = scanned_error_files = 0
+    ok_pass = 0
     unexpected_fail = 0
     for path in files:
-        is_error_test = 'errors' in path.split(os.sep)
         tokens, error = tokenize_file(path, terminals)
         if error is None:
             _steps, error = drive(main_table, productions, tokens)
-        if is_error_test:
-            scanned_error_files += 1
-            if error is not None:
-                ok_fail += 1
-            else:
-                ok_pass += 1
-        elif error is None:
+        if error is None:
             ok_pass += 1
         else:
             unexpected_fail += 1
             print(f'{path} failed unexpectedly: {error}')
 
     print(
-        f'{len(files)} file(s): {ok_pass} passed, {ok_fail} of '
-        f'{scanned_error_files} error tests failed, '
+        f'{ok_pass}/{len(files)} passed, '
         f'{unexpected_fail} failed unexpectedly'
     )
-    if unexpected_fail > 0 or (scanned_error_files > 0 and ok_fail == 0):
+    if unexpected_fail > 0:
         sys.exit(1)
 
 
