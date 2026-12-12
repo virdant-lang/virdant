@@ -1,0 +1,10 @@
+name = "equiv"
+version = "0.1.0"
+defaultTargets = ["equiv"]
+
+[[lean_lib]]
+name = "Equiv"
+
+[[lean_exe]]
+name = "equiv"
+root = "Main"
