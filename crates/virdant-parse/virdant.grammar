@@ -102,10 +102,15 @@ DependsonList := "dependson" Path ("," Path)*;
 
 ModDefStmt :=
       ModDefStmtComponent
-    | DocComment* Annotation* "memory" Ident "[" Expr "]" ":" Type OnClause? MemoryBlock?
-    | DriverStmt
+    | DocComment* Annotation* "memory" Ident "[" Expr "]" ":" Type OnClause? ItBlock?
     | DocComment* Annotation* "mod" Ident "of" Ofness GenericsParams? ItBlock?
-    | DocComment* Annotation* SocketDir "socket" Ident "of" Ofness GenericsParams? WhereClause? ItBlock?;
+    | DocComment* Annotation* SocketDir "socket" Ident "of" Ofness GenericsParams? WhereClause? ItBlock?
+    | If
+    | Match
+    | Let
+    | "initial"? DriverTarget DriverOp Expr
+    | Path ConnectOp Path
+    | "unused" Path;
 
 SocketDir :=
       "forward"
@@ -125,33 +130,26 @@ OnClause :=
 
 DefaultClause := "default" Expr;
 
-DriverStmt :=
-      Path "<=" Expr
-    | Path ":=" Expr
-    | Path "#=" Expr
-    | Path "#-" Expr
-    | Path ":=:" Path
-    | Path "#=#" Path
-    | Path "[" "dyn" Expr "]" "<=" Expr
-    | Path "[" "dyn" Expr "]" ":=" Expr
-    | Path "[" Nat "]" "<=" Expr
-    | Path "[" Nat "]" ":=" Expr
-    | "unused" Path
-    | "initial" Path "<=" Expr
-    | If
-    | Match
-    | Let
-    | "on" Expr "{" ModDefStmt* "}";
+DriverTarget :=
+      Path
+    | Path "[" Expr "]"
+    | Path "[" "dyn" Expr "]";
+
+DriverOp :=
+      ":="
+    | "<="
+    | "#="
+    | "#-";
+
+ConnectOp :=
+      ":=:"
+    | "#=#";
 
 ItBlock := "{" ModDefStmt* "}";
 
 WhereClause := "where" WhereClauseItem ("where" WhereClauseItem)*;
 
 WhereClauseItem := Path DependsonList;
-
-MemoryBlock := "{" MemoryBlockStmt* "}";
-
-MemoryBlockStmt := DriverStmt;
 
 If := "if" "{" IfArm* "}";
 
@@ -204,40 +202,7 @@ Expr :=
     | ExprBinOpLogical;
 
 ArmBlock :=
-      "{" ModDefStmt* "}"
-    | "{" ArmBlockExpr "}";
-
-ArmBlockExpr :=
-      ArmBlockExpr BinOpLogical ArmBlockCompare
-    | ArmBlockCompare;
-
-ArmBlockCompare :=
-      ArmBlockCompare BinOpCompare ExprBinOpAdditive
-    | ArmBlockAdditive;
-
-ArmBlockAdditive :=
-      ArmBlockAdditive BinOpAdditive ExprUnOp
-    | ArmBlockUnOp;
-
-ArmBlockUnOp :=
-      ExprUnOpPrefix
-    | ArmBlockAscription;
-
-ArmBlockAscription :=
-      ArmBlockPrimary ":" Type
-    | ArmBlockPrimary;
-
-ArmBlockPrimary :=
-      Ident ("::" Ident)? "(" ArgList? ")"
-    | ArmBlockPrimary "->" Ident
-    | ArmBlockPrimary "[" "dyn" Expr "]"
-    | ArmBlockPrimary "[" Index "]"
-    | ArmBlockPrimary "[" Index ".." Index "]"
-    | ArmBlockAtom;
-
-ArmBlockAtom :=
-      ExprAtomOther
-    | ExprAtomPath "->" Ident;
+      "{" ModDefStmt* "}" ;
 
 ExprStruct := "$" "{" AssignList "}";
 
@@ -304,26 +269,24 @@ ExprPrimary :=
       Ident ("::" Ident)? "(" ArgList? ")"
     | ExprPrimary "->" Ident
     | ExprPrimary "[" "dyn" Expr "]"
-    | ExprPrimary "[" Index "]"
-    | ExprPrimary "[" Index ".." Index "]"
-    | "@" Ident
-    | "@" Ident "(" ArgList? ")"
+    | ExprPrimary "[" Expr "]"
+    | ExprPrimary "[" Expr ".." Expr "]"
     | ExprAtom;
 
 ExprAtom :=
-      ExprAtomPath
-    | ExprAtomOther;
-
-ExprAtomPath := Path;
-
-ExprAtomOther :=
-      WordLit
-    | BitLit
-    | Str
+      Path
+    | ExprLit
     | "#" Ident
+    | "@" Ident
+    | "@" Ident "(" ArgList? ")"
     | "?"
     | "dontcare"
     | "(" Expr ")";
+
+ExprLit :=
+      WordLit
+    | BitLit
+    | Str;
 
 ArgList := Expr ("," Expr)* ","?;
 
@@ -336,10 +299,6 @@ Path :=
     | "self"
     | Ident
     | Path ("." Ident)+;
-
-Index := Nat;
-
-Width := Nat;
 
 WordLit :=
       Nat
