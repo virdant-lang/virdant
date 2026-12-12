@@ -42,19 +42,6 @@ fail individually, but at least one must fail. Failing valid-code files are
 printed with the reason; exits nonzero on unexpected failures (or when no
 error test fails).
 
-### `parse.py`
-    python3 parse.py [--json] <file with tokens> <grammar>
-Parses a token stream with the table cached next to the grammar.
-
-### `ungram_gen.py`
-    python3 ungram_gen.py <virdant.asdl>
-Generates `virdant.ungram` (Rust node structs) from the ASDL spec. Note:
-`virdant.ungram` tracks the ASDL, not `virdant.grammar`.
-
 ## Files
 
 - `virdant.grammar` — the documentation grammar (source of truth here)
-- `virdant.table.json`, `virdant.grammar.json` — generated artifacts
-- `virdant.asdl` / `virdant.ungram` — AST node spec / generated Rust structs
-- `SIMPLE.grammar` — minimal example grammar for testing the table builder
-- `GRAMMAR_ISSUES.md` — known gaps vs the real grammar

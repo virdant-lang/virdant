@@ -1,0 +1,491 @@
+Package :=
+    DocBang* PackageStmt*;
+
+PackageStmt :=
+      PackageImport
+    | Item;
+
+PackageImport := "import" Ident;
+
+DocString :=
+    DocComment+;
+
+Annotations :=
+    Annotation*;
+
+Annotation :=
+      "@" Ident "(" ArgList? ")"
+    | "@" Ident;
+
+Item :=
+      ModDef
+    | StructDef
+    | UnionDef
+    | EnumDef
+    | BuiltinDef
+    | SocketDef
+    | PlatformDef;
+
+ModDef :=
+      DocString? Annotations "pub"? "ext"? "builtin"? "mod" Ident ForClause? Generics? "{"
+        ModDefStmt*
+    "}"
+    | DocString? Annotations "pub"? "ext"? "builtin"? "mod" Ident Generics ForClause "{"
+        ModDefStmt*
+    "}";
+
+ForClause := "for" Ofness;
+
+StructDef :=
+    DocString? Annotations "pub"? "builtin"? "struct" "type" Ident Generics? "{"
+        StructDefStmt*
+    "}";
+
+PlatformDef :=
+    DocString? Annotations "pub"? "builtin"? "platform" Ident "{"
+        PlatformStmt*
+    "}";
+
+PlatformStmt := ModDefStmtComponent;
+
+StructDefStmt := DocString? Annotations Ident ":" Type;
+
+UnionDef :=
+    DocString? Annotations "pub"? "builtin"? "union" "type" Ident Generics? "{"
+        UnionDefStmt*
+    "}";
+
+UnionDefStmt := DocString? Annotations Ident ParamList?;
+
+ParamList := "(" (Param ("," Param)*)? ")";
+
+Param := DocString? Annotations Ident ":" Type;
+
+Generics := "[" (KindParam ("," KindParam)*)?"]";
+
+KindParam := Ident ":" Kind;
+
+GenericsParams := "[" (GenericsArg ("," GenericsArg)*)?"]";
+
+GenericsArg :=
+      Nat
+    | Type;
+
+Kind := Ident;
+
+Type := Ofness GenericsParams?;
+
+Ofness :=
+      Ident
+    | Ident "::" Ident;
+
+EnumDef :=
+    DocString? Annotations "pub"? "builtin"? "enum" "type" Ident Generics? "{"
+        EnumDefStmt*
+    "}";
+
+EnumDefStmt :=
+      DocString? Annotations Ident "=" Expr
+    | DocString? Annotations Ident ParamList?
+    | DocString? Annotations Ident ParamList "=" Expr;
+
+BuiltinDef :=
+    DocString? Annotations "pub"? "builtin" "type" Ident Generics? "{" "}";
+
+SocketDef :=
+    DocString? Annotations "pub"? "builtin"? "socket" Ident Generics? "{"
+        SocketDefStmt*
+    "}";
+
+SocketDefStmt :=
+      DocString? Annotations "outgoing" Ident ":" Type OnClause? DependsonList?
+    | DocString? Annotations "incoming" Ident ":" Type OnClause? DependsonList?;
+
+DependsonList := "dependson" Path ("," Path)*;
+
+ModDefStmt :=
+      ModDefStmtComponent
+    | ModDefStmtMemory
+    | ModDefStmtDriver
+    | ModDefStmtIndexedDriver
+    | ModDefStmtInstance
+    | ModDefStmtSocket
+    | ModDefStmtUnused
+    | ModDefStmtInitial
+    | If
+    | Match
+    | Let;
+
+Let :=
+      "let" LetBindingList ArmBlock
+    | "let" LetBindingList "=>" Expr
+    | "let" LetBindingList If
+    | "let" LetBindingList Match
+    | "let" LetBindingList Let;
+
+LetBindingList := LetBinding ("," LetBinding)*;
+
+LetBinding :=
+      Ident ":" Type "=" Expr
+    | Ident "=" Expr;
+
+ModDefStmtComponent :=
+    DocString? Annotations ComponentKind Ident ":" Type OnClause? DependsonList? DefaultClause? ItBlock?;
+
+ComponentKind :=
+      "incoming"
+    | "outgoing"
+    | "bus"
+    | "net"
+    | "outgoing" "wire"
+    | "outgoing" "reg"
+    | "wire"
+    | "reg";
+
+OnClause :=
+      "on" Expr
+    | "async";
+
+ModDefStmtMemory :=
+    DocString? Annotations "memory" Ident "[" Expr "]" ":" Type OnClause? MemoryBlock?;
+
+DefaultClause := "default" Expr;
+
+ModDefStmtDriver :=
+      Path ":=" Expr
+    | Path "<=" Expr
+    | Path "#=" Expr
+    | Path "#-" Expr
+    | Path "#=#" Path
+    | Path ":=:" Path;
+
+ModDefStmtIndexedDriver :=
+      Path "[" "dyn" Expr "]" "<=" Expr
+    | Path "[" "dyn" Expr "]" ":=" Expr
+    | Path "[" "dyn" Expr "]" "#=" Expr
+    | Path "[" "dyn" Expr "]" "#-" Expr
+    | Path "[" Expr "]" "<=" Expr
+    | Path "[" Expr "]" ":=" Expr
+    | Path "[" Expr "]" "#=" Expr
+    | Path "[" Expr "]" "#-" Expr;
+
+ModDefStmtInstance :=
+    DocString? Annotations "mod" Ident "of" Ofness GenericsParams? ItBlock?;
+
+ItBlock := ModDefStmtBlock;
+
+ModDefStmtSocket :=
+      DocString? Annotations "forward" "socket" Ident "of" Ofness GenericsParams? ItBlock? WhereClause?
+    | DocString? Annotations "reverse" "socket" Ident "of" Ofness GenericsParams? ItBlock? WhereClause?
+    | DocString? Annotations "forward" "socket" Ident "of" Ofness GenericsParams? WhereClause ItBlock
+    | DocString? Annotations "reverse" "socket" Ident "of" Ofness GenericsParams? WhereClause ItBlock;
+
+WhereClause := ("where" WhereClauseItem)+;
+
+WhereClauseItem := Path DependsonList;
+
+If := "if" "{" IfArm* "}";
+
+IfArm :=
+      "when" Expr ArmBody
+    | "with" Pat ArmBody
+    | "else" ArmBody;
+
+Match := "match" Expr "{" MatchArm* "}";
+
+MatchArm :=
+      "with" Pat ArmBody
+    | "when" Expr ArmBody
+    | "else" ArmBody;
+
+ArmBody :=
+      "=>" Expr
+    | ArmBlock
+    | If
+    | Match
+    | Let;
+
+ModDefStmtUnused := "unused" Path;
+
+ModDefStmtInitial :=
+      "initial" Path "<=" Expr
+    | "initial" Path ":=" Expr
+    | "initial" Path "#=" Expr
+    | "initial" Path "#-" Expr
+    | "initial" ModDefStmtIndexedDriver;
+
+ModDefStmtBlock := "{" ModDefStmt* "}";
+
+MemoryBlock := ModDefStmtBlock;
+
+Expr :=
+      If
+    | Match
+    | Let
+    | ExprStruct
+    | ExprBinOpLogical;
+
+ArmBlock :=
+      "{" ModDefStmt* "}"
+    | "{" ArmBlockExpr "}";
+
+ArmBlockExpr :=
+      ArmBlockExpr BinOpLogical ArmBlockCompare
+    | ArmBlockCompare;
+
+BinOpCompareNoLe :=
+      "<"
+    | ">"
+    | ">="
+    | "=="
+    | "!=";
+
+ArmBlockCompare :=
+      ArmBlockCompare BinOpCompareNoLe ExprBinOpAdditive
+    | ArmBlockAdditive;
+
+ArmBlockAdditive :=
+      ArmBlockAdditive BinOpAdditive ExprUnOp
+    | ArmBlockUnOp;
+
+ArmBlockUnOp :=
+      ExprUnOpPrefix
+    | ArmBlockAscription;
+
+ArmBlockAscription :=
+      ArmBlockPrimary ":" Type
+    | ArmBlockPrimary;
+
+ArmBlockPrimary :=
+      ExprAtomPath
+    | ArmBlockPostfix;
+
+ArmBlockPostfix :=
+      ExprFnCall
+    | ArmBlockPostfix "->" Ident
+    | ArmBlockPostfix "[" "dyn" Expr "]"
+    | ArmBlockPostfix "[" Index "]"
+    | ArmBlockPostfix "[" Index ".." Index "]"
+    | "@" Ident "(" ArgList? ")"
+    | ArmBlockAtom;
+
+ArmBlockAtom :=
+      ExprAtomOther
+    | ExprAtomPath "->" Ident;
+
+Pat :=
+      "#" Ident
+    | "@" Ident
+    | "@" Ident "(" PatList ")"
+    | WordLit
+    | BitLit
+    | Str
+    | Ident ":" Type
+    | Ident
+    | "?";
+
+PatList :=
+      Pat ("," Pat)* ","?
+    | ;
+
+ExprStruct := "$" "{" AssignList "}";
+
+AssignList :=
+      Assign ("," Assign)* ","?
+    | Expr ","?
+    | ;
+
+Assign := Ident "=" Expr;
+
+BinOpLogical :=
+      "&&"
+    | "||"
+    | "^^";
+
+ExprBinOpLogical :=
+      ExprBinOpLogical BinOpLogical ExprBinOpCompare
+    | ExprBinOpCompare;
+
+BinOpCompare :=
+      "<"
+    | "<="
+    | ">"
+    | ">="
+    | "=="
+    | "!=";
+
+ExprBinOpCompare :=
+      ExprBinOpCompare BinOpCompare ExprBinOpAdditive
+    | ExprBinOpAdditive;
+
+BinOpAdditive :=
+      "+"
+    | "+."
+    | "-"
+    | "-."
+    | "&"
+    | "|"
+    | "^";
+
+ExprBinOpAdditive :=
+      ExprBinOpAdditive BinOpAdditive ExprUnOp
+    | ExprUnOp;
+
+UnOp :=
+      "-"
+    | "~"
+    | "!";
+
+ExprUnOp :=
+      ExprUnOpPrefix
+    | ExprAscription;
+
+ExprUnOpPrefix :=
+      UnOp ExprUnOp
+    | "tap" Path;
+
+ExprAscription :=
+      ExprPrimary ":" Type
+    | ExprPrimary;
+
+ExprPrimary := ExprPostfix;
+
+ExprFnCall := Ofness "(" ArgList? ")";
+
+ExprPostfix :=
+      ExprPostfix "->" Ident
+    | ExprPostfix "[" "dyn" Expr "]"
+    | ExprPostfix "[" Expr "]"
+    | ExprPostfix "[" Expr ".." Expr "]"
+    | "@" Ident "(" ArgList? ")"
+    | ExprFnCall
+    | ExprAtom;
+
+ExprAtom :=
+      ExprAtomPath
+    | ExprAtomOther;
+
+ExprAtomPath := Path;
+
+ExprAtomOther :=
+      WordLit
+    | BitLit
+    | Str
+    | "#" Ident
+    | "@" Ident
+    | "?"
+    | "dontcare"
+    | "(" Expr ")";
+
+ArgList := Expr ("," Expr)* ","?;
+
+Path :=
+      Ident ("." Ident)*
+    | "it" ("." Ident)*
+    | "self" ("." Ident)*
+    | "self" "." "it" ("." Ident)*;
+
+Index := Nat;
+
+Width := Nat;
+
+WordLit :=
+      Nat
+    | Word;
+
+BitLit :=
+      "true"
+    | "false";
+
+
+token DocComment;
+token DocBang;
+token Ident;
+token Nat;
+token Str;
+token Word;
+
+token "!";
+token "!=";
+token "#";
+token "#-";
+token "#=";
+token "#=#";
+token "&";
+token "&&";
+token "(";
+token ")";
+token "+";
+token "+.";
+token ",";
+token "-";
+token "-.";
+token "->";
+token ".";
+token "..";
+token ":";
+token "::";
+token ":=";
+token ":=:";
+token "<";
+token "<=";
+token "=";
+token "==";
+token "=>";
+token ">";
+token ">=";
+token "?";
+token "@";
+token "[";
+token "]";
+token "^";
+token "^^";
+token "{";
+token "|";
+token "||";
+token "}";
+token "~";
+token "$";
+
+token "async";
+token "builtin";
+token "bus";
+token "default";
+token "dependson";
+token "dontcare";
+token "dyn";
+token "else";
+token "enum";
+token "ext";
+token "false";
+token "for";
+token "forward";
+token "if";
+token "import";
+token "incoming";
+token "initial";
+token "it";
+token "let";
+token "match";
+token "memory";
+token "mod";
+token "net";
+token "of";
+token "on";
+token "outgoing";
+token "platform";
+token "pub";
+token "reg";
+token "reverse";
+token "self";
+token "socket";
+token "struct";
+token "tap";
+token "true";
+token "type";
+token "union";
+token "unused";
+token "when";
+token "where";
+token "wire";
+token "with";
