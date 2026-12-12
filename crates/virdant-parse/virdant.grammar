@@ -44,7 +44,7 @@ PlatformDef :=
     "}";
 
 ModDefStmtComponent :=
-    DocComment* Annotation* ComponentKind Ident ":" Type OnClause? DependsonList? DefaultClause? ItBlock?;
+    DocComment* Annotation* ComponentKind Ident ":" Type OnClause? DependsonList? DefaultClause? Block?;
 
 StructDefStmt := DocComment* Annotation* Ident ":" Type;
 
@@ -52,9 +52,7 @@ UnionDef :=
     DocComment* Annotation* "pub"? "builtin"? "union" "type" Ident Generics? "{" UnionDefStmt* "}";
 
 UnionDefStmt :=
-      DocComment* Annotation* Ident "=" Expr
-    | DocComment* Annotation* Ident ParamList?
-    | DocComment* Annotation* Ident ParamList "=" Expr;
+    DocComment* Annotation* Ident ParamList?;
 
 ParamList := "(" (Param ("," Param)*)? ")";
 
@@ -102,9 +100,9 @@ DependsonList := "dependson" Path ("," Path)*;
 
 ModDefStmt :=
       ModDefStmtComponent
-    | DocComment* Annotation* "memory" Ident "[" Expr "]" ":" Type OnClause? ItBlock?
-    | DocComment* Annotation* "mod" Ident "of" Ofness GenericsParams? ItBlock?
-    | DocComment* Annotation* SocketDir "socket" Ident "of" Ofness GenericsParams? WhereClause? ItBlock?
+    | DocComment* Annotation* "memory" Ident "[" Expr "]" ":" Type OnClause? Block?
+    | DocComment* Annotation* "mod" Ident "of" Ofness GenericsParams? Block?
+    | DocComment* Annotation* SocketDir "socket" Ident "of" Ofness GenericsParams? WhereClause? Block?
     | If
     | Match
     | Let
@@ -145,30 +143,27 @@ ConnectOp :=
       ":=:"
     | "#=#";
 
-ItBlock := "{" ModDefStmt* "}";
+Block := "{" ModDefStmt* "}";
 
-WhereClause := "where" WhereClauseItem ("where" WhereClauseItem)*;
+WhereClause := ("where" Path DependsonList)+;
 
-WhereClauseItem := Path DependsonList;
+If := "if" "{" Arm* "}";
 
-If := "if" "{" IfArm* "}";
+Arm := ArmCondition ArmBody;
 
-IfArm :=
-      "when" Expr ArmBody
-    | "else" ArmBody;
+ArmCondition :=
+     "when" Expr
+    | "with" Pat
+    | "else";
 
 ArmBody :=
       "=>" Expr
-    | ArmBlock
+    | Block
     | If
     | Match
     | Let;
 
-Match := "match" Expr "{" MatchArm* "}";
-
-MatchArm :=
-      "with" Pat ArmBody
-    | "else" ArmBody;
+Match := "match" Expr "{" Arm* "}";
 
 Let :=
     "let" LetBindingList ArmBody;
@@ -183,11 +178,10 @@ Pat :=
       "#" Ident
     | "@" Ident
     | "@" Ident "(" PatList ")"
-    | WordLit
-    | BitLit
     | Ident ":" Type
     | Ident
-    | "?";
+    | "?"
+    | Lit;
 
 PatList :=
       Pat "," PatList
@@ -201,16 +195,15 @@ Expr :=
     | ExprStruct
     | ExprBinOpLogical;
 
-ArmBlock :=
-      "{" ModDefStmt* "}" ;
-
 ExprStruct := "$" "{" AssignList "}";
 
 AssignList :=
-      Assign "," AssignList
-    | Assign
-    | Expr ","?
-    | ;
+      AssignListInner ","?
+    |;
+
+AssignListInner :=
+      AssignListInner "," Assign
+    | Assign;
 
 Assign := Ident "=" Expr;
 
@@ -275,7 +268,7 @@ ExprPrimary :=
 
 ExprAtom :=
       Path
-    | ExprLit
+    | Lit
     | "#" Ident
     | "@" Ident
     | "@" Ident "(" ArgList? ")"
@@ -283,7 +276,7 @@ ExprAtom :=
     | "dontcare"
     | "(" Expr ")";
 
-ExprLit :=
+Lit :=
       WordLit
     | BitLit
     | Str;

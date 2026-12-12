@@ -699,25 +699,30 @@ fn sort_tokens(tokens: &mut [String]) {
 }
 
 struct HiddenAllocator {
-    used: BTreeSet<String>,
+    rules: BTreeSet<String>,
+    allocated: BTreeSet<String>,
     next: usize,
 }
 
 impl HiddenAllocator {
     fn new(rules: &[Rule]) -> HiddenAllocator {
-        let mut used = BTreeSet::new();
-        for rule in rules {
-            used.insert(rule.name.clone());
-        }
-        HiddenAllocator { used, next: 0 }
+        let rules = rules.iter().map(|rule| rule.name.clone()).collect();
+        HiddenAllocator { rules, allocated: BTreeSet::new(), next: 0 }
     }
 
-    fn allocate(&mut self) -> String {
+    fn allocate(&mut self, preferred: String) -> (String, bool) {
+        if self.allocated.contains(&preferred) {
+            return (preferred, false);
+        }
+        if !self.rules.contains(&preferred) {
+            self.allocated.insert(preferred.clone());
+            return (preferred, true);
+        }
         loop {
-            let name = format!("__G{}", self.next);
+            let fallback = format!("__G{}", self.next);
             self.next += 1;
-            if self.used.insert(name.clone()) {
-                return name;
+            if self.allocated.insert(fallback.clone()) {
+                return (fallback, true);
             }
         }
     }
@@ -760,7 +765,9 @@ fn to_lalrpop_text(grammar: &Grammar) -> String {
         let (name, alternatives) = hidden[index].clone();
         index += 1;
         definitions.push('\n');
+        definitions.push('`');
         definitions.push_str(&name);
+        definitions.push('`');
         definitions.push_str(": () = {");
         for alternative in &alternatives {
             definitions.push_str("\n      ");
@@ -804,9 +811,23 @@ fn render_atom(
                     .collect();
                 format!("({})", symbols.join(" "))
             } else {
-                let name = allocator.allocate();
-                hidden.push((name.clone(), alternatives.clone()));
-                name
+                let rendered: Vec<String> = alternatives
+                .iter()
+                .map(|alternative| {
+                    alternative
+                        .0
+                        .iter()
+                        .map(|atom| render_atom(atom, token_names, hidden, allocator))
+                        .collect::<Vec<_>>()
+                        .join(" ")
+                })
+                .collect();
+                let preferred = format!("({})", rendered.join(" | "));
+                let (name, fresh) = allocator.allocate(preferred);
+                if fresh {
+                    hidden.push((name.clone(), alternatives.clone()));
+                }
+                format!("`{name}`")
             }
         }
     };
